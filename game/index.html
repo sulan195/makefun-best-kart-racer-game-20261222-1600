@@ -4,26 +4,9 @@
 <!--
 TIDAL LANTERN GP - original kart racer, Godot 4.7 export (source: godot-src/main.gd, 1500+ lines)
 Premise: 12 lantern karts race 3 laps through a flooded festival town at dusk.
-The streets are canals; the raised causeway is the track; every kart carries
-a glowing paper lantern on a mast as its team beacon.
-
-Content, all procedural (no external assets):
-- 4 tracks: Lantern Canal, Nightmarket Serpent, Tidegate Spiral, Firework Rooftops
-- 12 racers: player + 11 named AI captains with lane changes and overtaking
-- 9 items: Ember Boost, Paper Shield, Ink Slick, homing Firework Rocket,
-  Coin Magnet, Golden Star, Lantern Bomb, Crane Wings, Slow Bell
-- Item weighting by position: defence for leaders, comebacks for the back
-- Drift-charge boost, slipstream tow, off-causeway slowdown, canal respawn
-- Checkpoints stop lap cheating; wrong-way warning; kart-to-kart bumps
-- Countdown grid start under a vermilion festival gate, fireworks overhead
-- HUD: position, lap + best lap, race time, coins, item slot, speedometer,
-  position tower of all 12 racers, live minimap with racer dots
-- Town: 150 lit-window houses, lantern posts, moored boats, floating
-  lanterns, pagoda silhouette, moon and stars, quarter gates
-- Juice: boost flames, water spray, spin-outs, screen shake, procedural
-  sound effects, finish fireworks and results message
-- 3 rival difficulties (Gentle / Festival / Monsoon), keyboard + mouse
-- CPU-vs-CPU simulation mode verified: 12/12 finish, ~2 minute races
+Content: 4 tracks, 11 named AI captains, 9 position-weighted items, drift-charge
+boost, slipstream tow, checkpoints, minimap, position tower, coins, fireworks,
+procedural sound, 3 difficulties, keyboard + mouse. CPU-vs-CPU sim verified 12/12.
 -->
 
 		<meta charset="utf-8">
@@ -136,7 +119,7 @@ body {
 
 		<script src="vendor/godot.min.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"vendor/index","experimentalVK":false,"fileSizes":{"vendor/index.pck":47720,"vendor/index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"vendor/index","experimentalVK":false,"fileSizes":{"vendor/index.pck":47992,"vendor/index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 

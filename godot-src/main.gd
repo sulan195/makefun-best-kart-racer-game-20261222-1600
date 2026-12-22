@@ -1,7 +1,7 @@
 extends Node3D
 ## TIDAL LANTERN GP — an original kart racer in a flooded festival town.
 ## 12 lantern karts, 4 canal tracks, 9 festival items, 3 laps, 8 rival captains,
-## drift boost, slipstream, tide-gate shortcuts, minimap, position tower, podium.
+## drift boost, slipstream, festival gates, minimap, position tower, podium.
 ## Everything is procedural: track splines, town, karts, items, sound, fireworks.
 
 const ROAD_HALF := 7.0
@@ -97,7 +97,7 @@ func tracks() -> Array:
 				Vector2(95, 25), Vector2(70, 75), Vector2(10, 60), Vector2(-25, 95),
 				Vector2(-80, 70), Vector2(-55, 20), Vector2(-95, -25), Vector2(-70, -80), Vector2(-30, -95)],
 			"sky": Color(0.16, 0.1, 0.34), "water": Color(0.05, 0.26, 0.4)},
-		{"name": "Tidegate Spiral", "sub": "gates open a shortcut each lap",
+		{"name": "Tidegate Spiral", "sub": "quarter gates over a spiral causeway",
 			"pts": [Vector2(0, -105), Vector2(80, -90), Vector2(110, -30), Vector2(75, 35),
 				Vector2(95, 85), Vector2(35, 110), Vector2(-35, 95), Vector2(-20, 45),
 				Vector2(-70, 55), Vector2(-105, 5), Vector2(-85, -60), Vector2(-40, -95)],
@@ -1046,6 +1046,17 @@ func update_hazards(dt: float) -> void:
 			(c["node"] as Node3D).rotate_y(dt * 3.0)
 
 func kart_collisions() -> void:
+	# Rival-vs-rival separation so the pack never stacks through itself.
+	for i in racers.size():
+		for j in range(i + 1, racers.size()):
+			var a := racers[i]
+			var b := racers[j]
+			var ds := float(a["s"]) - float(b["s"])
+			var dl := float(a["lat"]) - float(b["lat"])
+			if absf(ds) < 2.6 and absf(dl) < 1.8 and absf(ds) + absf(dl) > 0.01:
+				var push := 0.9 if dl >= 0.0 else -0.9
+				a["lat"] = clampf(float(a["lat"]) + push * 0.016, -5.2, 5.2)
+				b["lat"] = clampf(float(b["lat"]) - push * 0.016, -5.2, 5.2)
 	var r := player()
 	if float(r["star_t"]) > 0.0:
 		for o in racers:

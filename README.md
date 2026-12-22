@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/sulan195/makefun-best-kart-racer-game-20261222-1600/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
 [![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/sulan195/makefun-best-kart-racer-game-20261222-1600/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
 
-**TIDAL LANTERN GP — 12 lantern karts · 4 canal tracks · 9 festival items · 3 laps · 8 rival captains · drift boost · slipstream · tide-gate shortcuts**
+**TIDAL LANTERN GP — 12 lantern karts · 4 canal tracks · 9 festival items · 3 laps · 8 rival captains · drift boost · slipstream · festival gates**
 
 A kart racer in a flooded festival town at dusk. The streets are canals, the
 causeway is the track, and every kart carries a glowing paper lantern on a
