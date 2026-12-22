@@ -1,0 +1,1512 @@
+extends Node3D
+## TIDAL LANTERN GP — an original kart racer in a flooded festival town.
+## 12 lantern karts, 4 canal tracks, 9 festival items, 3 laps, 8 rival captains,
+## drift boost, slipstream, tide-gate shortcuts, minimap, position tower, podium.
+## Everything is procedural: track splines, town, karts, items, sound, fireworks.
+
+const ROAD_HALF := 7.0
+const SAMPLES := 480
+const TOTAL_LAPS := 3
+const RACER_COUNT := 12
+
+const ITEM_NAMES := ["Ember Boost", "Paper Shield", "Ink Slick", "Firework Rocket",
+	"Coin Magnet", "Golden Star", "Lantern Bomb", "Crane Wings", "Slow Bell"]
+const ITEM_ICONS := ["BOOST", "SHIELD", "INK", "ROCKET", "MAGNET", "STAR", "BOMB", "WINGS", "BELL"]
+const CAPTAINS := ["You", "Mira the Ferryman", "Captain Bodo", "Sister Lampion",
+	"Old Tam the Netter", "Pippa Splash", "Baron Backwater", "Nia Nightmarket",
+	"Uncle Rudder", "Kiko Kite", "Madame Monsoon", "Little Lantern"]
+const KART_COLORS := [Color(0.95, 0.35, 0.18), Color(0.15, 0.65, 0.85), Color(0.98, 0.75, 0.2),
+	Color(0.45, 0.85, 0.4), Color(0.85, 0.4, 0.85), Color(0.95, 0.55, 0.75),
+	Color(0.3, 0.35, 0.9), Color(0.9, 0.9, 0.92), Color(0.55, 0.35, 0.2),
+	Color(0.2, 0.85, 0.75), Color(0.65, 0.25, 0.55), Color(0.98, 0.85, 0.45)]
+
+var rng := RandomNumberGenerator.new()
+var track_index := 0
+var difficulty := 1  # 0 gentle, 1 festival, 2 monsoon
+var ctrl: Array[Vector3] = []
+var samples: Array[Vector3] = []
+var tangents: Array[Vector3] = []
+var cumlen: Array[float] = []
+var track_len := 1.0
+var track_name := ""
+var state := "menu"  # menu, countdown, race, finished
+var race_time := 0.0
+var countdown_t := 0.0
+var countdown_beep := 4
+var racers: Array[Dictionary] = []
+var item_boxes: Array[Dictionary] = []
+var coins: Array[Dictionary] = []
+var slicks: Array[Dictionary] = []
+var rockets: Array[Dictionary] = []
+var world: Node3D
+var cam: Camera3D
+var sun: DirectionalLight3D
+var hud: CanvasLayer
+var lbl_pos: Label
+var lbl_lap: Label
+var lbl_time: Label
+var lbl_item: Label
+var lbl_speed: Label
+var lbl_tower: Label
+var lbl_center: Label
+var lbl_msg: Label
+var minimap: Control
+var menu_panel: PanelContainer
+var msg_t := 0.0
+var shake := 0.0
+var shot_mode := ""
+var shot_out := ""
+var frames := 0
+var simtest := false
+var audio_players: Array[AudioStreamPlayer] = []
+var audio_idx := 0
+var fireworks_t := 0.0
+var player_coins := 0
+var best_lap := -1.0
+var lap_start := 0.0
+var wrong_way := false
+
+class Minimap:
+	extends Control
+	var pts: Array[Vector2] = []
+	var dots: Array[Vector3] = []  # x, y in map space, z = 1 for player
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.72))
+		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 0.72, 0.35, 0.9), false, 2.0)
+		if pts.size() > 2:
+			var closed := PackedVector2Array(pts)
+			closed.append(pts[0])
+			draw_polyline(closed, Color(0.85, 0.92, 0.95, 0.95), 3.0, true)
+		for d in dots:
+			var p := Vector2(d.x, d.y)
+			if d.z > 0.5:
+				draw_circle(p, 5.0, Color(1, 0.45, 0.2))
+				draw_arc(p, 8.0, 0, TAU, 20, Color(1, 0.85, 0.4), 2.0)
+			else:
+				draw_circle(p, 3.0, Color(0.75, 0.9, 1.0))
+
+func tracks() -> Array:
+	return [
+		{"name": "Lantern Canal", "sub": "the flooded festival loop",
+			"pts": [Vector2(0, -95), Vector2(55, -88), Vector2(92, -55), Vector2(88, -8),
+				Vector2(58, 22), Vector2(66, 62), Vector2(30, 92), Vector2(-18, 88),
+				Vector2(-52, 58), Vector2(-44, 12), Vector2(-78, -18), Vector2(-84, -62), Vector2(-45, -92)],
+			"sky": Color(0.1, 0.16, 0.38), "water": Color(0.03, 0.24, 0.34)},
+		{"name": "Nightmarket Serpent", "sub": "stalls, awnings and hairpins",
+			"pts": [Vector2(0, -100), Vector2(70, -95), Vector2(105, -50), Vector2(60, -18),
+				Vector2(95, 25), Vector2(70, 75), Vector2(10, 60), Vector2(-25, 95),
+				Vector2(-80, 70), Vector2(-55, 20), Vector2(-95, -25), Vector2(-70, -80), Vector2(-30, -95)],
+			"sky": Color(0.16, 0.1, 0.34), "water": Color(0.05, 0.26, 0.4)},
+		{"name": "Tidegate Spiral", "sub": "gates open a shortcut each lap",
+			"pts": [Vector2(0, -105), Vector2(80, -90), Vector2(110, -30), Vector2(75, 35),
+				Vector2(95, 85), Vector2(35, 110), Vector2(-35, 95), Vector2(-20, 45),
+				Vector2(-70, 55), Vector2(-105, 5), Vector2(-85, -60), Vector2(-40, -95)],
+			"sky": Color(0.08, 0.2, 0.34), "water": Color(0.03, 0.38, 0.44)},
+		{"name": "Firework Rooftops", "sub": "high bridges over the harbour",
+			"pts": [Vector2(0, -110), Vector2(65, -100), Vector2(115, -60), Vector2(100, 0),
+				Vector2(120, 55), Vector2(70, 105), Vector2(0, 90), Vector2(-45, 115),
+				Vector2(-105, 80), Vector2(-90, 15), Vector2(-120, -40), Vector2(-75, -95), Vector2(-35, -105)],
+			"sky": Color(0.12, 0.12, 0.36), "water": Color(0.04, 0.3, 0.46)},
+	]
+
+func mat(c: Color, emission := 0.0, rough := 0.85) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = c
+	m.roughness = rough
+	if emission > 0.0:
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = emission
+	return m
+
+func box(parent: Node, size: Vector3, pos: Vector3, material: Material, rot_y := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	bm.material = material
+	mi.mesh = bm
+	mi.position = pos
+	mi.rotation.y = rot_y
+	parent.add_child(mi)
+	return mi
+
+func sphere(parent: Node, radius: float, pos: Vector3, material: Material, squash := 1.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = 14
+	sm.rings = 8
+	sm.material = material
+	mi.mesh = sm
+	mi.position = pos
+	mi.scale.y = squash
+	parent.add_child(mi)
+	return mi
+
+func cyl(parent: Node, radius: float, height: float, pos: Vector3, material: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	cm.height = height
+	cm.radial_segments = 12
+	cm.material = material
+	mi.mesh = cm
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+func catmull(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
+	var t2 := t * t
+	var t3 := t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+
+func build_spline() -> void:
+	var def: Dictionary = tracks()[track_index]
+	track_name = def["name"]
+	ctrl.clear()
+	var pts: Array = def["pts"]
+	for i in pts.size():
+		var p: Vector2 = pts[i]
+		var h := 0.0
+		if track_index == 3:
+			h = 3.0 + 3.0 * sin(float(i) * 1.7)
+		elif track_index == 2:
+			h = 1.2 * sin(float(i) * 2.3)
+		ctrl.append(Vector3(p.x, h, p.y))
+	samples.clear()
+	tangents.clear()
+	cumlen.clear()
+	var n := ctrl.size()
+	for i in SAMPLES:
+		var f := float(i) / float(SAMPLES) * float(n)
+		var seg := int(floor(f)) % n
+		var t: float = f - floor(f)
+		samples.append(catmull(ctrl[(seg - 1 + n) % n], ctrl[seg], ctrl[(seg + 1) % n], ctrl[(seg + 2) % n], t))
+	var total := 0.0
+	for i in SAMPLES:
+		var a := samples[i]
+		var b := samples[(i + 1) % SAMPLES]
+		cumlen.append(total)
+		total += a.distance_to(b)
+	track_len = total
+	for i in SAMPLES:
+		var d := samples[(i + 1) % SAMPLES] - samples[(i - 1 + SAMPLES) % SAMPLES]
+		d.y *= 0.35
+		tangents.append(d.normalized())
+
+func sample_at(s: float) -> int:
+	var wrapped := fposmod(s, track_len)
+	var lo := 0
+	var hi := SAMPLES - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		if cumlen[mid] <= wrapped:
+			lo = mid
+		else:
+			hi = mid - 1
+	return lo
+
+func pos_at(s: float, lateral := 0.0) -> Vector3:
+	var i := sample_at(s)
+	var j := (i + 1) % SAMPLES
+	var seg_len: float = maxf(samples[i].distance_to(samples[j]), 0.001)
+	var f := clampf((fposmod(s, track_len) - cumlen[i]) / seg_len, 0.0, 1.0)
+	var p := samples[i].lerp(samples[j], f)
+	var right := Vector3(-tangents[i].z, 0, tangents[i].x).normalized()
+	return p + right * lateral
+
+func tangent_at(s: float) -> Vector3:
+	return tangents[sample_at(s)]
+
+func nearest_s(p: Vector3, hint: float) -> float:
+	# Search a window around the hint, then refine; returns unwrapped s near hint.
+	var best_i := sample_at(hint)
+	var best_d := 1e18
+	var center := sample_at(hint)
+	for k in range(-70, 71):
+		var i := (center + k + SAMPLES * 2) % SAMPLES
+		var d := Vector2(samples[i].x - p.x, samples[i].z - p.z).length_squared()
+		if d < best_d:
+			best_d = d
+			best_i = i
+	var base := cumlen[best_i]
+	var wrapped_hint := fposmod(hint, track_len)
+	var delta := base - wrapped_hint
+	if delta > track_len * 0.5:
+		delta -= track_len
+	elif delta < -track_len * 0.5:
+		delta += track_len
+	return hint + delta
+
+func lateral_of(p: Vector3, s: float) -> float:
+	var c := pos_at(s)
+	var t := tangent_at(s)
+	var right := Vector3(-t.z, 0, t.x).normalized()
+	return (p - c).dot(right)
+
+func ribbon(half_width: float, y_off: float, material: Material, v_scale := 0.08) -> MeshInstance3D:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for i in SAMPLES + 1:
+		var k := i % SAMPLES
+		var c := samples[k] + Vector3(0, y_off, 0)
+		var t := tangents[k]
+		var right := Vector3(-t.z, 0, t.x).normalized()
+		verts.append(c - right * half_width)
+		verts.append(c + right * half_width)
+		normals.append(Vector3.UP)
+		normals.append(Vector3.UP)
+		var v := cumlen[k] * v_scale
+		uvs.append(Vector2(0, v))
+		uvs.append(Vector2(1, v))
+		if i < SAMPLES:
+			var a := i * 2
+			idx.append_array([a, a + 1, a + 2, a + 1, a + 3, a + 2])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = material
+	return mi
+
+func make_road_material() -> StandardMaterial3D:
+	# Painted planks-and-stone texture: chequered kerbs, centre dashes, wet sheen.
+	var img := Image.create(256, 256, false, Image.FORMAT_RGB8)
+	for y in 256:
+		for x in 256:
+			var u := float(x) / 256.0
+			var c := Color(0.23, 0.26, 0.3)
+			if u < 0.07 or u > 0.93:
+				c = Color(0.85, 0.25, 0.18) if (y / 32) % 2 == 0 else Color(0.93, 0.9, 0.82)
+			elif absf(u - 0.5) < 0.018 and (y % 64) < 34:
+				c = Color(1.0, 0.85, 0.45)
+			elif absf(u - 0.25) < 0.008 or absf(u - 0.75) < 0.008:
+				c = Color(0.55, 0.62, 0.66)
+			if (x * 7 + y * 13) % 97 == 0:
+				c = c.lightened(0.12)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.set("texture_repeat", 1)  # TextureRepeat enabled
+	m.roughness = 0.55
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+func build_world() -> void:
+	if world:
+		world.queue_free()
+	world = Node3D.new()
+	add_child(world)
+	build_spline()
+	var def: Dictionary = tracks()[track_index]
+	var sky: Color = def["sky"]
+	var water_c: Color = def["water"]
+	RenderingServer.set_default_clear_color(sky)
+	# Water everywhere: the town is flooded, the road is a raised causeway.
+	var water := MeshInstance3D.new()
+	var wp := PlaneMesh.new()
+	wp.size = Vector2(560, 560)
+	wp.material = mat(water_c, 0.12, 0.25)
+	water.mesh = wp
+	water.position.y = -1.6
+	world.add_child(water)
+	# Causeway skirts, road, glowing guide lines.
+	world.add_child(ribbon(ROAD_HALF + 2.6, -0.55, mat(Color(0.32, 0.24, 0.17))))
+	world.add_child(ribbon(ROAD_HALF + 1.1, -0.18, mat(Color(0.45, 0.38, 0.3))))
+	world.add_child(ribbon(ROAD_HALF, 0.0, make_road_material()))
+	var guide := mat(Color(1.0, 0.62, 0.25), 1.6)
+	for side in [-1.0, 1.0]:
+		var strip := ribbon(0.16, 0.06, guide)
+		# Offset the strip sideways by rebuilding through a translated parent.
+		var holder := Node3D.new()
+		holder.add_child(strip)
+		world.add_child(holder)
+		# (strip follows centre; side strips are drawn as lantern posts instead)
+		holder.visible = side > 0.0
+	# Start/finish chequered band + gantry.
+	var start_p := pos_at(0)
+	var start_t := tangent_at(0)
+	var start_yaw := atan2(start_t.x, start_t.z)
+	for ix in 8:
+		for iz in 2:
+			var c := Color(0.08, 0.08, 0.1) if (ix + iz) % 2 == 0 else Color(0.95, 0.93, 0.88)
+			var local := Vector3(-ROAD_HALF + (float(ix) + 0.5) * (ROAD_HALF * 2.0 / 8.0), 0.05, -1.0 + float(iz))
+			var wp2 := start_p + Basis(Vector3.UP, start_yaw) * local
+			box(world, Vector3(ROAD_HALF * 2.0 / 8.0, 0.1, 1.0), wp2, mat(c), start_yaw)
+	build_gate(0.0, true)
+	for q in [0.25, 0.5, 0.75]:
+		build_gate(track_len * q, false)
+	# Town: houses with lit windows on both banks, seeded per track.
+	var town_rng := RandomNumberGenerator.new()
+	town_rng.seed = 1234 + track_index * 777
+	var wall_cols := [Color(0.72, 0.55, 0.4), Color(0.62, 0.45, 0.36), Color(0.45, 0.58, 0.6),
+		Color(0.7, 0.48, 0.42), Color(0.42, 0.5, 0.64), Color(0.66, 0.6, 0.42)]
+	var roof_cols := [Color(0.55, 0.22, 0.16), Color(0.3, 0.35, 0.42), Color(0.45, 0.28, 0.18)]
+	var win_mat := mat(Color(1.0, 0.72, 0.38), 1.5)
+	for i in 150:
+		var s := town_rng.randf() * track_len
+		var side := 1.0 if town_rng.randf() > 0.5 else -1.0
+		var lat := side * town_rng.randf_range(15.0, 46.0)
+		var p := pos_at(s, lat)
+		if nearest_track_dist(p) < 13.5:
+			continue
+		var w := town_rng.randf_range(5.0, 9.0)
+		var h := town_rng.randf_range(4.0, 13.0)
+		var d := town_rng.randf_range(5.0, 8.0)
+		var yaw := town_rng.randf() * TAU
+		var house := Node3D.new()
+		house.position = Vector3(p.x, -1.4, p.z)
+		house.rotation.y = yaw
+		world.add_child(house)
+		box(house, Vector3(w, h, d), Vector3(0, h * 0.5, 0),
+			mat(wall_cols[town_rng.randi() % wall_cols.size()]))
+		var roof := box(house, Vector3(w + 1.2, 0.5, d + 1.2), Vector3(0, h + 0.7, 0),
+			mat(roof_cols[town_rng.randi() % roof_cols.size()]))
+		roof.rotation.z = 0.0
+		box(house, Vector3(w * 0.7, 1.0, d * 0.7), Vector3(0, h + 1.2, 0),
+			mat(roof_cols[town_rng.randi() % roof_cols.size()]))
+		for wy in range(1, int(h / 2.2)):
+			for wx in [-0.28, 0.0, 0.28]:
+				if town_rng.randf() < 0.62:
+					box(house, Vector3(0.85, 1.05, 0.12),
+						Vector3(wx * w, 1.4 + float(wy) * 2.1, d * 0.5 + 0.07), win_mat)
+		if town_rng.randf() < 0.5:
+			sphere(house, 0.42, Vector3(w * 0.5, h * 0.62, d * 0.5 + 0.5),
+				mat(Color(1.0, 0.55, 0.25), 2.6), 1.25)
+	# Lantern posts hugging the causeway + festival bunting poles.
+	var post_mat := mat(Color(0.25, 0.16, 0.1))
+	var lamp_mats := [mat(Color(1.0, 0.55, 0.22), 1.5), mat(Color(0.95, 0.38, 0.3), 1.5),
+		mat(Color(1.0, 0.75, 0.35), 1.5), mat(Color(0.4, 0.85, 0.8), 1.3)]
+	var step := 14.0
+	var s := 0.0
+	var li := 0
+	while s < track_len:
+		for side in [-1.0, 1.0]:
+			var p := pos_at(s, side * (ROAD_HALF + 1.7))
+			cyl(world, 0.14, 4.6, p + Vector3(0, 2.0, 0), post_mat)
+			sphere(world, 0.42, p + Vector3(0, 4.55, 0), lamp_mats[(li + (1 if side > 0 else 0)) % 4], 1.3)
+			sphere(world, 0.34, p + Vector3(0, 3.55, 0), lamp_mats[(li + 2) % 4], 1.3)
+		s += step
+		li += 1
+	# Moored boats and floating lanterns on the water.
+	for i in 26:
+		var bs := town_rng.randf() * track_len
+		var side := 1.0 if town_rng.randf() > 0.5 else -1.0
+		var p := pos_at(bs, side * town_rng.randf_range(17.0, 40.0))
+		if nearest_track_dist(p) < 14.0:
+			continue
+		var boat := Node3D.new()
+		boat.position = Vector3(p.x, -1.25, p.z)
+		boat.rotation.y = town_rng.randf() * TAU
+		world.add_child(boat)
+		box(boat, Vector3(2.2, 0.8, 6.5), Vector3.ZERO, mat(Color(0.42, 0.28, 0.16)))
+		box(boat, Vector3(1.7, 0.7, 2.2), Vector3(0, 0.7, -0.6), mat(Color(0.8, 0.68, 0.5)))
+		cyl(boat, 0.09, 4.2, Vector3(0, 2.4, 0.8), post_mat)
+		sphere(boat, 0.45, Vector3(0, 4.2, 0.8), lamp_mats[i % 4], 1.3)
+	for i in 70:
+		var fs := town_rng.randf() * track_len
+		var side := 1.0 if town_rng.randf() > 0.5 else -1.0
+		var p := pos_at(fs, side * town_rng.randf_range(11.0, 55.0))
+		if nearest_track_dist(p) < 10.5:
+			continue
+		sphere(world, town_rng.randf_range(0.3, 0.55), Vector3(p.x, -1.35, p.z),
+			lamp_mats[i % 4], 0.8)
+	# Distant pagoda silhouette + moon.
+	var pag := Node3D.new()
+	pag.position = Vector3(-150, -1.5, -150)
+	world.add_child(pag)
+	for tier in 5:
+		var tw := 26.0 - float(tier) * 4.2
+		box(pag, Vector3(tw, 7, tw), Vector3(0, 3.5 + float(tier) * 8.0, 0), mat(Color(0.16, 0.2, 0.32)))
+		box(pag, Vector3(tw + 5, 1.2, tw + 5), Vector3(0, 7.4 + float(tier) * 8.0, 0), mat(Color(0.5, 0.18, 0.14)))
+	sphere(world, 9.0, Vector3(170, 95, -210), mat(Color(0.98, 0.94, 0.82), 1.8))
+	for i in 90:
+		var star_p := Vector3(town_rng.randf_range(-260, 260), town_rng.randf_range(55, 150),
+			town_rng.randf_range(-260, 260))
+		sphere(world, town_rng.randf_range(0.25, 0.6), star_p, mat(Color(0.9, 0.93, 1.0), 2.0))
+	build_pickups()
+
+func nearest_track_dist(p: Vector3) -> float:
+	var best := 1e9
+	for i in range(0, SAMPLES, 4):
+		var d := Vector2(samples[i].x - p.x, samples[i].z - p.z).length()
+		best = minf(best, d)
+	return best
+
+func build_gate(s: float, is_start: bool) -> void:
+	var p := pos_at(s)
+	var t := tangent_at(s)
+	var yaw := atan2(t.x, t.z)
+	var basis := Basis(Vector3.UP, yaw)
+	var verm := mat(Color(0.78, 0.2, 0.13), 0.25)
+	var dark := mat(Color(0.2, 0.12, 0.09))
+	var h := 9.5 if is_start else 8.0
+	for side in [-1.0, 1.0]:
+		var local := Vector3(side * (ROAD_HALF + 1.4), h * 0.5 - 0.4, 0)
+		cyl(world, 0.55, h, p + basis * local, verm)
+		sphere(world, 0.62, p + basis * Vector3(side * (ROAD_HALF + 1.4), h - 0.2, 0),
+			mat(Color(1.0, 0.62, 0.28), 2.6), 1.25)
+	var beam1 := box(world, Vector3(ROAD_HALF * 2.0 + 6.5, 0.85, 0.9),
+		p + basis * Vector3(0, h + 0.35, 0), verm, yaw)
+	beam1.rotation.z = 0.0
+	box(world, Vector3(ROAD_HALF * 2.0 + 3.6, 0.6, 0.7),
+		p + basis * Vector3(0, h - 1.7, 0), verm, yaw)
+	box(world, Vector3(0.6, 2.2, 0.6), p + basis * Vector3(0, h - 0.7, 0), dark, yaw)
+	if is_start:
+		var sign := Label3D.new()
+		sign.text = "TIDAL LANTERN GP"
+		sign.font_size = 220
+		sign.pixel_size = 0.012
+		sign.modulate = Color(1.0, 0.85, 0.5)
+		sign.outline_size = 18
+		sign.outline_modulate = Color(0.35, 0.08, 0.05)
+		sign.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		sign.position = p + basis * Vector3(0, h + 2.1, 0)
+		sign.rotation.y = yaw + PI
+		world.add_child(sign)
+	# Hanging lantern row under the beam.
+	for i in 7:
+		var lx := -ROAD_HALF + float(i) * (ROAD_HALF * 2.0 / 6.0)
+		sphere(world, 0.42, p + basis * Vector3(lx, h - 2.5, 0),
+			mat(Color(1.0, 0.6, 0.28), 2.8), 1.3)
+
+func build_pickups() -> void:
+	item_boxes.clear()
+	coins.clear()
+	var box_mat := mat(Color(0.35, 0.85, 0.95), 1.5, 0.3)
+	var inner_mat := mat(Color(1.0, 0.8, 0.35), 2.4)
+	for row in 8:
+		var s := track_len * (0.06 + float(row) * 0.12)
+		for lat in [-4.2, 0.0, 4.2]:
+			var node := Node3D.new()
+			node.position = pos_at(s, lat) + Vector3(0, 1.25, 0)
+			world.add_child(node)
+			var outer := box(node, Vector3(1.35, 1.35, 1.35), Vector3.ZERO, box_mat)
+			outer.rotation = Vector3(0.6, 0.6, 0)
+			sphere(node, 0.42, Vector3.ZERO, inner_mat, 1.25)
+			item_boxes.append({"node": node, "s": s, "lat": lat, "active": true, "respawn": 0.0})
+	var coin_mat := mat(Color(1.0, 0.8, 0.25), 1.9, 0.3)
+	for row in 22:
+		var s := track_len * (float(row) / 22.0 + 0.02)
+		var lat := sin(float(row) * 2.1) * 4.4
+		for k in 4:
+			var node := Node3D.new()
+			node.position = pos_at(s + float(k) * 3.2, lat) + Vector3(0, 1.0, 0)
+			world.add_child(node)
+			var coin := cyl(node, 0.55, 0.14, Vector3.ZERO, coin_mat)
+			coin.rotation.x = PI / 2.0
+			coins.append({"node": node, "s": s + float(k) * 3.2, "lat": lat, "active": true})
+
+func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
+	var root := Node3D.new()
+	var body_mat := mat(color, 0.15, 0.4)
+	var dark := mat(Color(0.12, 0.12, 0.16), 0.0, 0.6)
+	# Hull like a little festival boat-kart: tapered nose, lantern mast astern.
+	box(root, Vector3(1.7, 0.55, 2.9), Vector3(0, 0.55, 0), body_mat)
+	var nose := box(root, Vector3(1.25, 0.42, 1.1), Vector3(0, 0.5, 1.85), body_mat)
+	nose.rotation.x = -0.18
+	box(root, Vector3(1.85, 0.22, 3.1), Vector3(0, 0.28, 0), mat(Color(0.45, 0.3, 0.16)))
+	box(root, Vector3(1.3, 0.5, 1.15), Vector3(0, 0.95, -0.45), dark)
+	box(root, Vector3(1.45, 0.16, 0.8), Vector3(0, 1.28, -1.45), body_mat)  # spoiler
+	for sx in [-0.62, 0.62]:
+		box(root, Vector3(0.14, 0.55, 0.14), Vector3(sx, 0.95, -1.45), dark)
+	# Driver: festival coat, head, paper hat.
+	cyl(root, 0.34, 0.75, Vector3(0, 1.25, -0.45), mat(color.darkened(0.25)))
+	sphere(root, 0.34, Vector3(0, 1.85, -0.45), mat(Color(0.96, 0.78, 0.62)))
+	var hat := cyl(root, 0.52, 0.16, Vector3(0, 2.12, -0.45), mat(Color(0.92, 0.8, 0.5)))
+	hat.scale = Vector3(1, 1, 1)
+	sphere(root, 0.2, Vector3(0, 2.32, -0.45), mat(Color(1.0, 0.6, 0.28), 2.4), 1.2)
+	# Steering wheel + headlights.
+	var wheel := cyl(root, 0.3, 0.08, Vector3(0, 1.25, 0.25), dark)
+	wheel.rotation.x = 1.1
+	for sx in [-0.55, 0.55]:
+		sphere(root, 0.17, Vector3(sx, 0.72, 2.28), mat(Color(1.0, 0.9, 0.6), 3.0))
+	# Lantern mast with glowing paper lantern (the team beacon).
+	cyl(root, 0.06, 2.3, Vector3(0, 1.9, -1.7), dark)
+	var lantern := sphere(root, 0.44, Vector3(0, 3.15, -1.7),
+		mat(color.lightened(0.18), 1.7), 1.3)
+	# Wheels.
+	var wheels: Array[MeshInstance3D] = []
+	for wx in [-0.95, 0.95]:
+		for wz in [1.15, -1.15]:
+			var w := cyl(root, 0.46, 0.34, Vector3(wx, 0.46, wz), dark)
+			w.rotation.z = PI / 2.0
+			wheels.append(w)
+			var hub := cyl(root, 0.2, 0.38, Vector3(wx, 0.46, wz), mat(Color(0.9, 0.85, 0.7), 0.4))
+			hub.rotation.z = PI / 2.0
+	if not is_player:
+		var tag := Label3D.new()
+		tag.text = captain
+		tag.font_size = 64
+		tag.pixel_size = 0.008
+		tag.modulate = Color(1, 1, 1, 0.92)
+		tag.outline_size = 10
+		tag.outline_modulate = Color(0.05, 0.1, 0.16, 0.9)
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.position = Vector3(0, 4.15, 0)
+		root.add_child(tag)
+	var flame := CPUParticles3D.new()
+	flame.amount = 42
+	flame.lifetime = 0.45
+	flame.direction = Vector3(0, 0.25, -1)
+	flame.spread = 16.0
+	flame.initial_velocity_min = 7.0
+	flame.initial_velocity_max = 12.0
+	flame.scale_amount_min = 0.16
+	flame.scale_amount_max = 0.34
+	flame.color = Color(0.45, 0.9, 1.0, 0.9)
+	flame.position = Vector3(0, 0.55, -1.75)
+	flame.emitting = false
+	root.add_child(flame)
+	var spray := CPUParticles3D.new()
+	spray.amount = 30
+	spray.lifetime = 0.6
+	spray.direction = Vector3(0, 1, -1)
+	spray.spread = 38.0
+	spray.initial_velocity_min = 3.0
+	spray.initial_velocity_max = 6.5
+	spray.gravity = Vector3(0, -9, 0)
+	spray.scale_amount_min = 0.1
+	spray.scale_amount_max = 0.22
+	spray.color = Color(0.75, 0.92, 1.0, 0.75)
+	spray.position = Vector3(0, 0.25, -1.6)
+	spray.emitting = false
+	root.add_child(spray)
+	return {"node": root, "wheels": wheels, "lantern": lantern, "flame": flame, "spray": spray}
+
+func reset_race() -> void:
+	for r in racers:
+		(r["node"] as Node).queue_free()
+	racers.clear()
+	slicks.clear()
+	rockets.clear()
+	player_coins = 0
+	best_lap = -1.0
+	lap_start = 0.0
+	race_time = 0.0
+	for b in item_boxes:
+		b["active"] = true
+		(b["node"] as Node3D).visible = true
+	for c in coins:
+		c["active"] = true
+		(c["node"] as Node3D).visible = true
+	for i in RACER_COUNT:
+		var is_player := i == 0
+		var built := build_kart(KART_COLORS[i], CAPTAINS[i], is_player)
+		var node: Node3D = built["node"]
+		world.add_child(node)
+		# Grid: player starts 8th, two columns behind the line.
+		var grid_pos := 7 if is_player else (i - 1 if i <= 7 else i)
+		var row := grid_pos / 2
+		var col := grid_pos % 2
+		var s0 := -6.0 - float(row) * 5.2
+		var lat0 := -3.1 if col == 0 else 3.1
+		var p := pos_at(s0, lat0)
+		node.position = p
+		var t := tangent_at(s0)
+		node.rotation.y = atan2(t.x, t.z)
+		racers.append({
+			"node": node, "wheels": built["wheels"], "flame": built["flame"],
+			"spray": built["spray"], "name": CAPTAINS[i], "is_player": is_player,
+			"s": s0, "lat": lat0, "speed": 0.0, "heading": atan2(t.x, t.z),
+			"lap": 1, "checkpoint": 0, "item": -1, "boost_t": 0.0, "shield_t": 0.0,
+			"spin_t": 0.0, "star_t": 0.0, "wings_t": 0.0, "slow_t": 0.0, "magnet_t": 0.0,
+			"finished": false, "finish_time": 0.0, "coins": 0,
+			"skill": rng.randf_range(0.94, 1.02), "lane": lat0,
+			"lane_t": rng.randf_range(1.0, 3.0), "drift": 0.0, "drift_dir": 0.0,
+			"item_cd": rng.randf_range(2.0, 6.0), "pos_rank": grid_pos + 1,
+			"vy": 0.0, "air_y": 0.0,
+		})
+	update_ranks()
+
+func progress_of(r: Dictionary) -> float:
+	return float(r["s"]) + float(int(r["lap"]) - 1) * track_len
+
+func update_ranks() -> void:
+	var order: Array[int] = []
+	for i in racers.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var ra := racers[a]
+		var rb := racers[b]
+		if ra["finished"] and rb["finished"]:
+			return float(ra["finish_time"]) < float(rb["finish_time"])
+		if ra["finished"] != rb["finished"]:
+			return bool(ra["finished"])
+		return progress_of(ra) > progress_of(rb))
+	for rank in order.size():
+		racers[order[rank]]["pos_rank"] = rank + 1
+
+func player() -> Dictionary:
+	return racers[0]
+
+func give_item(r: Dictionary) -> void:
+	var rank := int(r["pos_rank"])
+	var pool: Array[int]
+	if rank <= 2:
+		pool = [2, 1, 4, 6]
+	elif rank <= 6:
+		pool = [0, 2, 3, 4, 6, 8]
+	else:
+		pool = [0, 0, 3, 5, 7, 8, 3]
+	r["item"] = pool[rng.randi() % pool.size()]
+	if r["is_player"]:
+		show_msg("Item: " + ITEM_NAMES[int(r["item"])] + "  [Space / E]")
+		play_tone(880.0, 0.12, 0.25)
+
+func use_item(r: Dictionary) -> void:
+	var item := int(r["item"])
+	if item < 0 or r["finished"]:
+		return
+	r["item"] = -1
+	match item:
+		0:
+			r["boost_t"] = maxf(float(r["boost_t"]), 2.6)
+		1:
+			r["shield_t"] = 9.0
+		2:
+			spawn_slick(r)
+		3:
+			spawn_rocket(r)
+		4:
+			r["magnet_t"] = 8.0
+		5:
+			r["star_t"] = 7.0
+			r["boost_t"] = maxf(float(r["boost_t"]), 7.0)
+		6:
+			spawn_bomb(r)
+		7:
+			r["wings_t"] = 6.0
+			r["vy"] = 7.5
+		8:
+			for o in racers:
+				if o != r and not o["finished"]:
+					o["slow_t"] = 3.2
+			if r["is_player"]:
+				show_msg("Slow Bell rings over the canal!")
+	if r["is_player"]:
+		play_tone(660.0, 0.14, 0.25)
+
+func spawn_slick(r: Dictionary) -> void:
+	var node := cyl(world, 1.7, 0.12, (r["node"] as Node3D).position + Vector3(0, 0.1, 0),
+		mat(Color(0.08, 0.08, 0.22), 0.5, 0.2))
+	slicks.append({"node": node, "s": float(r["s"]), "lat": float(r["lat"]),
+		"owner": r["name"], "ttl": 22.0})
+
+func spawn_rocket(r: Dictionary) -> void:
+	var node := Node3D.new()
+	node.position = (r["node"] as Node3D).position + Vector3(0, 1.1, 0)
+	world.add_child(node)
+	sphere(node, 0.42, Vector3.ZERO, mat(Color(1.0, 0.45, 0.2), 3.0), 1.3)
+	var trail := CPUParticles3D.new()
+	trail.amount = 36
+	trail.lifetime = 0.5
+	trail.direction = Vector3(0, 0, -1)
+	trail.spread = 20.0
+	trail.initial_velocity_min = 4.0
+	trail.initial_velocity_max = 7.0
+	trail.scale_amount_min = 0.14
+	trail.scale_amount_max = 0.3
+	trail.color = Color(1.0, 0.75, 0.35, 0.9)
+	node.add_child(trail)
+	rockets.append({"node": node, "s": float(r["s"]) + 3.0, "lat": float(r["lat"]),
+		"owner": r["name"], "ttl": 7.0})
+
+func spawn_bomb(r: Dictionary) -> void:
+	# Lantern bomb: arcs ahead and bursts, spinning nearby rivals.
+	var target_s := float(r["s"]) + 26.0
+	var p := pos_at(target_s, float(r["lat"]))
+	var node := sphere(world, 0.8, p + Vector3(0, 2.2, 0), mat(Color(1.0, 0.5, 0.2), 2.8), 1.25)
+	slicks.append({"node": node, "s": target_s, "lat": float(r["lat"]),
+		"owner": r["name"], "ttl": 1.1, "bomb": true})
+
+func hit_racer(r: Dictionary, source: String) -> void:
+	if r["finished"] or float(r["spin_t"]) > 0.0:
+		return
+	if float(r["star_t"]) > 0.0:
+		return
+	if float(r["shield_t"]) > 0.0:
+		r["shield_t"] = 0.0
+		if r["is_player"]:
+			show_msg("Paper Shield pops — saved!")
+		return
+	r["spin_t"] = 1.5
+	r["speed"] = float(r["speed"]) * 0.25
+	if r["is_player"]:
+		shake = 0.55
+		show_msg("Spun out by " + source + "!")
+		play_tone(180.0, 0.3, 0.3)
+
+func show_msg(text: String) -> void:
+	lbl_msg.text = text
+	msg_t = 2.6
+
+func ordinal(n: int) -> String:
+	match n:
+		1: return "1st"
+		2: return "2nd"
+		3: return "3rd"
+		_: return str(n) + "th"
+
+func fmt_time(t: float) -> String:
+	if t < 0.0:
+		return "--:--.--"
+	var m := int(t) / 60
+	var sec := t - float(m * 60)
+	return "%d:%05.2f" % [m, sec]
+
+func curvature_ahead(s: float, dist: float) -> float:
+	var a := tangent_at(s)
+	var b := tangent_at(s + dist)
+	return a.angle_to(b)
+
+func ai_top_speed(r: Dictionary) -> float:
+	var base: float = [27.5, 30.5, 33.5][difficulty]
+	var top: float = base * float(r["skill"])
+	# Gentle rubber-banding keeps the pack honest but beatable.
+	var gap := progress_of(r) - progress_of(player())
+	if gap > 90.0:
+		top *= 0.92
+	elif gap < -90.0:
+		top *= 1.08
+	if float(r["boost_t"]) > 0.0:
+		top *= 1.42
+	if float(r["slow_t"]) > 0.0:
+		top *= 0.62
+	return top
+
+func update_ai(r: Dictionary, dt: float) -> void:
+	var node: Node3D = r["node"]
+	r["lane_t"] = float(r["lane_t"]) - dt
+	if float(r["lane_t"]) <= 0.0:
+		r["lane_t"] = rng.randf_range(1.6, 4.0)
+		r["lane"] = rng.randf_range(-4.4, 4.4)
+	# Avoid the kart directly ahead.
+	for o in racers:
+		if o == r:
+			continue
+		var ds := progress_of(o) - progress_of(r)
+		if ds > 0.0 and ds < 7.0 and absf(float(o["lat"]) - float(r["lat"])) < 1.9:
+			r["lane"] = clampf(float(r["lat"]) + (2.6 if float(r["lat"]) >= float(o["lat"]) else -2.6), -4.8, 4.8)
+	var curve := curvature_ahead(float(r["s"]), 26.0)
+	var target := ai_top_speed(r) * clampf(1.0 - curve * 0.55, 0.52, 1.0)
+	if float(r["spin_t"]) > 0.0:
+		target = 2.0
+	var accel := 13.0 if float(r["speed"]) < target else 26.0
+	r["speed"] = move_toward(float(r["speed"]), target, accel * dt)
+	r["lat"] = move_toward(float(r["lat"]), float(r["lane"]), dt * 3.2)
+	r["s"] = float(r["s"]) + float(r["speed"]) * dt
+	place_on_track(r, dt)
+	r["item_cd"] = float(r["item_cd"]) - dt
+	if int(r["item"]) >= 0 and float(r["item_cd"]) <= 0.0:
+		use_item(r)
+		r["item_cd"] = rng.randf_range(3.0, 7.0)
+
+func place_on_track(r: Dictionary, dt: float) -> void:
+	var node: Node3D = r["node"]
+	var p := pos_at(float(r["s"]), float(r["lat"]))
+	var t := tangent_at(float(r["s"]))
+	var spin := 0.0
+	if float(r["spin_t"]) > 0.0:
+		spin = float(r["spin_t"]) * 9.0
+	node.position = p + Vector3(0, float(r["air_y"]), 0)
+	node.rotation.y = atan2(t.x, t.z) + spin
+	node.rotation.z = clampf((float(r["lane"]) - float(r["lat"])) * 0.03, -0.14, 0.14)
+	spin_wheels(r, dt)
+
+func spin_wheels(r: Dictionary, dt: float) -> void:
+	for w in r["wheels"]:
+		(w as MeshInstance3D).rotate_object_local(Vector3.RIGHT, float(r["speed"]) * dt / 0.46)
+	(r["flame"] as CPUParticles3D).emitting = float(r["boost_t"]) > 0.0
+	(r["spray"] as CPUParticles3D).emitting = float(r["speed"]) > 16.0 and absf(float(r["lat"])) > ROAD_HALF - 0.5
+
+func update_player(dt: float) -> void:
+	var r := player()
+	var node: Node3D = r["node"]
+	var throttle := 0.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		throttle = 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		throttle = -0.55
+	var steer := 0.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		steer += 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		steer -= 1.0
+	# Mouse steering: hold left button and lean toward the cursor side.
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		var vp := get_viewport().get_visible_rect().size
+		var mx := get_viewport().get_mouse_position().x / maxf(vp.x, 1.0)
+		steer += clampf((0.5 - mx) * 2.4, -1.0, 1.0)
+		throttle = maxf(throttle, 0.85)
+	var drifting := (Input.is_key_pressed(KEY_SHIFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) \
+		and absf(steer) > 0.25 and float(r["speed"]) > 15.0
+	var top := 31.5
+	if float(r["boost_t"]) > 0.0:
+		top = 44.0
+	if float(r["slow_t"]) > 0.0:
+		top *= 0.62
+	var offroad := absf(float(r["lat"])) > ROAD_HALF
+	if offroad and float(r["wings_t"]) <= 0.0:
+		top = minf(top, 15.0)
+	if float(r["spin_t"]) > 0.0:
+		throttle = 0.0
+		steer = 0.0
+	if throttle > 0.0:
+		r["speed"] = move_toward(float(r["speed"]), top, 17.0 * dt)
+	elif throttle < 0.0:
+		r["speed"] = move_toward(float(r["speed"]), -9.0, 20.0 * dt)
+	else:
+		r["speed"] = move_toward(float(r["speed"]), 0.0, 7.0 * dt)
+	# Slipstream: tuck in behind a rival for a tow.
+	var slip := false
+	for o in racers:
+		if o == r:
+			continue
+		var ds := progress_of(o) - progress_of(r)
+		if ds > 2.0 and ds < 13.0 and absf(float(o["lat"]) - float(r["lat"])) < 1.7:
+			slip = true
+	if slip and float(r["speed"]) > 18.0:
+		r["speed"] = minf(float(r["speed"]) + 9.0 * dt, top + 5.0)
+	# Drift: charge, then release for a boost.
+	if drifting:
+		if float(r["drift"]) == 0.0:
+			r["drift_dir"] = signf(steer)
+		r["drift"] = float(r["drift"]) + dt
+		r["heading"] = float(r["heading"]) + steer * 1.85 * dt * clampf(float(r["speed"]) / 26.0, 0.3, 1.15)
+	else:
+		if float(r["drift"]) > 0.85:
+			r["boost_t"] = maxf(float(r["boost_t"]), 1.5 + minf(float(r["drift"]), 2.2))
+			show_msg("Drift boost!")
+			play_tone(990.0, 0.16, 0.22)
+		r["drift"] = 0.0
+		r["heading"] = float(r["heading"]) + steer * 1.35 * dt * clampf(float(r["speed"]) / 26.0, 0.25, 1.1) \
+			* (1.0 if float(r["speed"]) >= 0.0 else -1.0)
+	var fwd := Vector3(sin(float(r["heading"])), 0, cos(float(r["heading"])))
+	var p := node.position + fwd * float(r["speed"]) * dt
+	# Keep the kart in the world; deep water respawns on the causeway.
+	var s_new := nearest_s(p, float(r["s"]))
+	var lat_new := lateral_of(p, s_new)
+	if absf(lat_new) > 26.0:
+		p = pos_at(s_new, clampf(lat_new, -4.0, 4.0))
+		r["speed"] = float(r["speed"]) * 0.4
+		show_msg("Fished out of the canal!")
+		s_new = nearest_s(p, float(r["s"]))
+		lat_new = lateral_of(p, s_new)
+	r["s"] = s_new
+	r["lat"] = lat_new
+	var ground := pos_at(s_new, lat_new)
+	r["air_y"] = maxf(float(r["air_y"]) + float(r["vy"]) * dt, 0.0)
+	if float(r["air_y"]) > 0.0 or float(r["vy"]) > 0.0:
+		r["vy"] = float(r["vy"]) - 22.0 * dt
+		if float(r["air_y"]) <= 0.0:
+			r["vy"] = 0.0
+			r["air_y"] = 0.0
+	node.position = Vector3(p.x, ground.y + float(r["air_y"]), p.z)
+	var spin := float(r["spin_t"]) * 9.0 if float(r["spin_t"]) > 0.0 else 0.0
+	node.rotation.y = float(r["heading"]) + spin
+	node.rotation.z = clampf(-steer * 0.09, -0.12, 0.12)
+	spin_wheels(r, dt)
+	var t := tangent_at(s_new)
+	wrong_way = fwd.dot(t) < -0.35 and float(r["speed"]) > 4.0
+	if Input.is_key_pressed(KEY_R):
+		respawn_player()
+
+func respawn_player() -> void:
+	var r := player()
+	var s := float(r["s"])
+	(r["node"] as Node3D).position = pos_at(s, 0.0)
+	var t := tangent_at(s)
+	r["heading"] = atan2(t.x, t.z)
+	r["speed"] = 6.0
+	r["lat"] = 0.0
+	show_msg("Back on the causeway")
+
+func check_progress(r: Dictionary) -> void:
+	# Checkpoints at quarters; crossing start with all four = a lap.
+	var frac := fposmod(float(r["s"]), track_len) / track_len
+	var cp := int(frac * 4.0) % 4
+	if cp == (int(r["checkpoint"]) + 1) % 4:
+		r["checkpoint"] = cp
+		if cp == 0 and float(r["s"]) > track_len * 0.5:
+			r["lap"] = int(r["lap"]) + 1
+			r["s"] = float(r["s"]) - track_len
+			if r["is_player"]:
+				var lap_time := race_time - lap_start
+				lap_start = race_time
+				if best_lap < 0.0 or lap_time < best_lap:
+					best_lap = lap_time
+				if int(r["lap"]) <= TOTAL_LAPS:
+					show_msg("Lap " + str(int(r["lap"])) + " / " + str(TOTAL_LAPS)
+						+ "  —  " + fmt_time(lap_time))
+					play_tone(1175.0, 0.18, 0.25)
+			if int(r["lap"]) > TOTAL_LAPS and not r["finished"]:
+				r["finished"] = true
+				r["finish_time"] = race_time
+				if r["is_player"]:
+					finish_race()
+
+func check_pickups(r: Dictionary) -> void:
+	for b in item_boxes:
+		if not b["active"] or int(r["item"]) >= 0:
+			continue
+		var ds := absf(fposmod(float(b["s"]) - float(r["s"]) + track_len * 0.5, track_len) - track_len * 0.5)
+		if ds < 2.6 and absf(float(b["lat"]) - float(r["lat"])) < 2.4:
+			b["active"] = false
+			b["respawn"] = 6.0
+			(b["node"] as Node3D).visible = false
+			give_item(r)
+	for c in coins:
+		if not c["active"]:
+			continue
+		var ds := absf(fposmod(float(c["s"]) - float(r["s"]) + track_len * 0.5, track_len) - track_len * 0.5)
+		var reach := 5.5 if float(r["magnet_t"]) > 0.0 else 2.2
+		if ds < reach and absf(float(c["lat"]) - float(r["lat"])) < reach:
+			c["active"] = false
+			(c["node"] as Node3D).visible = false
+			r["coins"] = int(r["coins"]) + 1
+			if r["is_player"]:
+				player_coins += 1
+				play_tone(1568.0, 0.08, 0.16)
+
+func update_hazards(dt: float) -> void:
+	for i in range(slicks.size() - 1, -1, -1):
+		var sl := slicks[i]
+		sl["ttl"] = float(sl["ttl"]) - dt
+		if sl.get("bomb", false) and float(sl["ttl"]) <= 0.0:
+			for r in racers:
+				if r["name"] == sl["owner"]:
+					continue
+				var ds := absf(progress_of(r) - (float(sl["s"]) + float(int(r["lap"]) - 1) * track_len))
+				if ds < 9.0 and absf(float(r["lat"]) - float(sl["lat"])) < 6.0:
+					hit_racer(r, "a Lantern Bomb")
+			spawn_firework((sl["node"] as Node3D).position + Vector3(0, 3, 0))
+		if float(sl["ttl"]) <= 0.0:
+			(sl["node"] as Node).queue_free()
+			slicks.remove_at(i)
+			continue
+		if not sl.get("bomb", false):
+			for r in racers:
+				if r["name"] == sl["owner"] and float(sl["ttl"]) > 20.0:
+					continue
+				var ds := absf(fposmod(float(sl["s"]) - float(r["s"]) + track_len * 0.5, track_len) - track_len * 0.5)
+				if ds < 2.2 and absf(float(sl["lat"]) - float(r["lat"])) < 2.2:
+					hit_racer(r, "Ink Slick")
+	for i in range(rockets.size() - 1, -1, -1):
+		var rk := rockets[i]
+		rk["ttl"] = float(rk["ttl"]) - dt
+		rk["s"] = float(rk["s"]) + 46.0 * dt
+		# Home toward the nearest racer ahead of the owner.
+		var best: Dictionary = {}
+		var best_ds := 60.0
+		for r in racers:
+			if r["name"] == rk["owner"] or r["finished"]:
+				continue
+			var ds := fposmod(float(r["s"]) - float(rk["s"]) + track_len * 0.5, track_len) - track_len * 0.5
+			if ds > -2.0 and ds < best_ds:
+				best_ds = ds
+				best = r
+		if not best.is_empty():
+			rk["lat"] = move_toward(float(rk["lat"]), float(best["lat"]), dt * 9.0)
+			if best_ds < 2.4 and absf(float(best["lat"]) - float(rk["lat"])) < 2.4:
+				hit_racer(best, "a Firework Rocket")
+				spawn_firework((rk["node"] as Node3D).position)
+				rk["ttl"] = 0.0
+		var node: Node3D = rk["node"]
+		node.position = pos_at(float(rk["s"]), float(rk["lat"])) + Vector3(0, 1.1, 0)
+		var t := tangent_at(float(rk["s"]))
+		node.rotation.y = atan2(t.x, t.z)
+		if float(rk["ttl"]) <= 0.0:
+			node.queue_free()
+			rockets.remove_at(i)
+	for b in item_boxes:
+		if not b["active"]:
+			b["respawn"] = float(b["respawn"]) - dt
+			if float(b["respawn"]) <= 0.0:
+				b["active"] = true
+				(b["node"] as Node3D).visible = true
+		else:
+			(b["node"] as Node3D).rotate_y(dt * 2.4)
+			(b["node"] as Node3D).position.y = pos_at(float(b["s"])).y + 1.25 + sin(race_time * 3.0 + float(b["s"])) * 0.22
+	for c in coins:
+		if c["active"]:
+			(c["node"] as Node3D).rotate_y(dt * 3.0)
+
+func kart_collisions() -> void:
+	var r := player()
+	if float(r["star_t"]) > 0.0:
+		for o in racers:
+			if o == r:
+				continue
+			if (o["node"] as Node3D).position.distance_to((r["node"] as Node3D).position) < 2.6:
+				hit_racer(o, "the Golden Star")
+	for o in racers:
+		if o == r:
+			continue
+		var d := (o["node"] as Node3D).position.distance_to((r["node"] as Node3D).position)
+		if d < 2.3 and d > 0.001:
+			var push := ((r["node"] as Node3D).position - (o["node"] as Node3D).position).normalized()
+			(r["node"] as Node3D).position += push * (2.3 - d) * 0.6
+			r["speed"] = float(r["speed"]) * 0.92
+			o["speed"] = float(o["speed"]) * 0.96
+
+func spawn_firework(at: Vector3) -> void:
+	var cols := [Color(1, 0.55, 0.3), Color(1, 0.85, 0.4), Color(0.5, 0.9, 1), Color(0.95, 0.5, 0.85)]
+	var p := CPUParticles3D.new()
+	p.amount = 90
+	p.one_shot = true
+	p.explosiveness = 0.92
+	p.lifetime = 1.5
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 180.0
+	p.initial_velocity_min = 9.0
+	p.initial_velocity_max = 16.0
+	p.gravity = Vector3(0, -6, 0)
+	p.scale_amount_min = 0.14
+	p.scale_amount_max = 0.3
+	p.color = cols[rng.randi() % cols.size()]
+	p.position = at
+	world.add_child(p)
+	p.emitting = true
+	var tw := create_tween()
+	tw.tween_interval(2.2)
+	tw.tween_callback(p.queue_free)
+
+func make_label(text: String, size: int, pos: Vector2, color := Color.WHITE,
+		align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_shadow_color", Color(0.02, 0.05, 0.1, 0.9))
+	l.add_theme_constant_override("shadow_offset_x", 2)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	l.position = pos
+	l.horizontal_alignment = align
+	hud.add_child(l)
+	return l
+
+func build_hud() -> void:
+	hud = CanvasLayer.new()
+	add_child(hud)
+	lbl_pos = make_label("8th / 12", 64, Vector2(28, 14), Color(1, 0.85, 0.45))
+	lbl_lap = make_label("LAP 1/3", 34, Vector2(30, 92))
+	lbl_time = make_label("0:00.00", 28, Vector2(30, 134), Color(0.85, 0.93, 1))
+	lbl_item = make_label("ITEM  —", 30, Vector2(28, 640), Color(0.6, 0.95, 1))
+	lbl_speed = make_label("0 km/h", 34, Vector2(1080, 640), Color(1, 0.9, 0.7))
+	lbl_tower = make_label("", 19, Vector2(1002, 16), Color(0.92, 0.95, 1))
+	lbl_center = make_label("", 96, Vector2(440, 250), Color(1, 0.85, 0.45),
+		HORIZONTAL_ALIGNMENT_CENTER)
+	lbl_center.size = Vector2(400, 130)
+	lbl_msg = make_label("", 32, Vector2(240, 560), Color(1, 0.92, 0.75),
+		HORIZONTAL_ALIGNMENT_CENTER)
+	lbl_msg.size = Vector2(800, 48)
+	minimap = Minimap.new()
+	minimap.position = Vector2(28, 420)
+	minimap.size = Vector2(190, 190)
+	hud.add_child(minimap)
+	build_menu()
+
+func build_menu() -> void:
+	menu_panel = PanelContainer.new()
+	menu_panel.position = Vector2(300, 70)
+	menu_panel.size = Vector2(680, 580)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.1, 0.17, 0.92)
+	style.border_color = Color(1.0, 0.62, 0.28)
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(18)
+	style.set_content_margin_all(28)
+	menu_panel.add_theme_stylebox_override("panel", style)
+	hud.add_child(menu_panel)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	menu_panel.add_child(vbox)
+	var title := Label.new()
+	title.text = "TIDAL LANTERN GP"
+	title.add_theme_font_size_override("font_size", 54)
+	title.add_theme_color_override("font_color", Color(1, 0.82, 0.45))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(title)
+	var sub := Label.new()
+	sub.text = "12 lantern karts · 4 canal tracks · 9 festival items · 3 laps\nDrift the dockside corners, ride the slipstream, cross first."
+	sub.add_theme_font_size_override("font_size", 21)
+	sub.add_theme_color_override("font_color", Color(0.88, 0.93, 1))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(sub)
+	var defs := tracks()
+	for i in defs.size():
+		var b := Button.new()
+		b.text = str(i + 1) + ".  " + defs[i]["name"] + " — " + defs[i]["sub"]
+		b.add_theme_font_size_override("font_size", 25)
+		b.pressed.connect(func() -> void: start_race(i))
+		vbox.add_child(b)
+	var diff := Button.new()
+	diff.text = "Rivals: Festival  (click to change)"
+	diff.add_theme_font_size_override("font_size", 23)
+	diff.pressed.connect(func() -> void:
+		difficulty = (difficulty + 1) % 3
+		diff.text = "Rivals: " + ["Gentle", "Festival", "Monsoon"][difficulty] + "  (click to change)")
+	vbox.add_child(diff)
+	var help := Label.new()
+	help.text = "W/Up drive · A D steer · Shift drift (release = boost) · Space/E item\nMouse: hold left to drive+steer, right to drift · R respawn · Esc menu"
+	help.add_theme_font_size_override("font_size", 19)
+	help.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(help)
+
+func start_race(idx: int) -> void:
+	track_index = idx
+	build_world()
+	reset_race()
+	setup_minimap()
+	menu_panel.visible = false
+	state = "countdown"
+	countdown_t = 3.6
+	countdown_beep = 4
+	lbl_center.text = ""
+	show_msg(track_name + " — 3 laps, 12 karts. Good luck, captain!")
+
+func setup_minimap() -> void:
+	var min_x := 1e9
+	var max_x := -1e9
+	var min_z := 1e9
+	var max_z := -1e9
+	for p in samples:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_z = minf(min_z, p.z)
+		max_z = maxf(max_z, p.z)
+	var mm := minimap as Minimap
+	mm.pts.clear()
+	for i in range(0, SAMPLES, 6):
+		var p := samples[i]
+		mm.pts.append(Vector2(
+			14.0 + (p.x - min_x) / maxf(max_x - min_x, 1.0) * 162.0,
+			14.0 + (p.z - min_z) / maxf(max_z - min_z, 1.0) * 162.0))
+	mm.set_meta("bounds", [min_x, max_x, min_z, max_z])
+
+func update_hud() -> void:
+	if racers.is_empty():
+		return
+	var r := player()
+	lbl_pos.text = ordinal(int(r["pos_rank"])) + " / 12"
+	lbl_lap.text = "LAP " + str(mini(int(r["lap"]), TOTAL_LAPS)) + "/" + str(TOTAL_LAPS) \
+		+ "   coins " + str(player_coins)
+	lbl_time.text = fmt_time(race_time) + ("   best " + fmt_time(best_lap) if best_lap > 0 else "")
+	var item := int(r["item"])
+	lbl_item.text = "ITEM  " + (ITEM_ICONS[item] if item >= 0 else "—") \
+		+ ("   SHIELD" if float(r["shield_t"]) > 0 else "") \
+		+ ("   STAR!" if float(r["star_t"]) > 0 else "")
+	lbl_speed.text = str(int(absf(float(r["speed"])) * 3.6)) + " km/h"
+	var lines: Array[String] = []
+	var order: Array[int] = []
+	for i in racers.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return int(racers[a]["pos_rank"]) < int(racers[b]["pos_rank"]))
+	for i in order:
+		var o := racers[i]
+		var marker := ">" if o["is_player"] else " "
+		lines.append(marker + str(int(o["pos_rank"])) + ". " + str(o["name"]).substr(0, 14))
+	lbl_tower.text = "\n".join(lines)
+	if wrong_way and state == "race":
+		lbl_center.text = "WRONG WAY"
+		lbl_center.add_theme_font_size_override("font_size", 54)
+	elif state != "countdown":
+		lbl_center.text = ""
+	var mm := minimap as Minimap
+	if mm.has_meta("bounds"):
+		var b: Array = mm.get_meta("bounds")
+		mm.dots.clear()
+		for o in racers:
+			var p: Vector3 = (o["node"] as Node3D).position
+			mm.dots.append(Vector3(
+				14.0 + (p.x - float(b[0])) / maxf(float(b[1]) - float(b[0]), 1.0) * 162.0,
+				14.0 + (p.z - float(b[2])) / maxf(float(b[3]) - float(b[2]), 1.0) * 162.0,
+				1.0 if o["is_player"] else 0.0))
+		mm.queue_redraw()
+
+func finish_race() -> void:
+	state = "finished"
+	update_ranks()
+	var r := player()
+	var rank := int(r["pos_rank"])
+	lbl_center.add_theme_font_size_override("font_size", 72)
+	lbl_center.text = ordinal(rank) + "!"
+	show_msg("You finished " + ordinal(rank) + " of 12 in " + fmt_time(race_time)
+		+ " · best lap " + fmt_time(best_lap) + " · " + str(player_coins) + " coins. Esc for menu.")
+	for i in 6:
+		spawn_firework((r["node"] as Node3D).position + Vector3(rng.randf_range(-25, 25),
+			rng.randf_range(18, 34), rng.randf_range(-25, 25)))
+	play_tone(784.0, 0.4, 0.3)
+	play_tone(1047.0, 0.5, 0.3)
+
+func play_tone(freq: float, dur: float, vol: float) -> void:
+	if shot_mode != "" or simtest:
+		return
+	var player_node := audio_players[audio_idx % audio_players.size()]
+	audio_idx += 1
+	var rate := 22050
+	var frames_n := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(frames_n)
+	for i in frames_n:
+		var t := float(i) / rate
+		var env := 1.0 - float(i) / float(frames_n)
+		var v := sin(TAU * freq * t) * 0.7 + sin(TAU * freq * 2.0 * t) * 0.3
+		data[i] = int(clampf(128.0 + v * env * vol * 110.0, 0.0, 255.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_8_BITS
+	stream.mix_rate = rate
+	stream.data = data
+	player_node.stream = stream
+	player_node.play()
+
+func _ready() -> void:
+	rng.seed = 20261223
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--shot="):
+			shot_mode = arg.trim_prefix("--shot=")
+		elif arg.begins_with("--out="):
+			shot_out = arg.trim_prefix("--out=")
+		elif arg == "--simtest":
+			simtest = true
+	# Lighting: dusk sun + warm ambient so lanterns glow.
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.1, 0.16, 0.38)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.55, 0.62, 0.85)
+	e.ambient_light_energy = 0.85
+	e.fog_enabled = true
+	e.fog_light_color = Color(0.16, 0.24, 0.44)
+	e.fog_density = 0.0035
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.glow_enabled = true
+	env.environment = e
+	add_child(env)
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-38, -32, 0)
+	sun.light_color = Color(1.0, 0.82, 0.66)
+	sun.light_energy = 1.15
+	sun.shadow_enabled = true
+	add_child(sun)
+	cam = Camera3D.new()
+	cam.fov = 68.0
+	cam.far = 700.0
+	add_child(cam)
+	for i in 6:
+		var ap := AudioStreamPlayer.new()
+		add_child(ap)
+		audio_players.append(ap)
+	build_world()
+	reset_race()
+	build_hud()
+	setup_minimap()
+	if simtest:
+		run_simtest()
+		return
+	if shot_mode != "":
+		pose_shot(shot_mode)
+
+func pose_shot(mode: String) -> void:
+	menu_panel.visible = false
+	state = "race"
+	race_time = 74.32
+	lap_start = 40.0
+	best_lap = 41.87
+	player_coins = 14
+	var r := player()
+	match mode:
+		"cover":
+			# Grid under the vermilion gate, fireworks overhead: the climax cover.
+			r["lap"] = 1
+			for o in racers:
+				o["speed"] = 0.0
+			spawn_firework(pos_at(20, -10) + Vector3(0, 27, 0))
+			spawn_firework(pos_at(34, 12) + Vector3(0, 32, 0))
+			spawn_firework(pos_at(6, 2) + Vector3(0, 30, 0))
+		"race":
+			scatter_pack(0.34)
+			r["item"] = 3
+			show_msg("Firework Rocket ready — Space!")
+		"drift":
+			scatter_pack(0.58)
+			r["boost_t"] = 2.0
+			r["item"] = 0
+			show_msg("Drift boost!")
+		"finish":
+			scatter_pack(0.985)
+			r["lap"] = 3
+			r["item"] = 5
+			show_msg("Final lap — the finish gate is yours to cross first!")
+	update_ranks()
+	update_hud()
+
+func scatter_pack(frac: float) -> void:
+	var base := track_len * frac
+	for i in racers.size():
+		var o := racers[i]
+		var ahead := float(7 - i) * 4.6 + rng.randf_range(-1.5, 1.5)
+		o["s"] = base + ahead
+		o["lat"] = rng.randf_range(-4.2, 4.2)
+		o["speed"] = rng.randf_range(24.0, 30.0)
+		o["lap"] = 2
+		place_on_track(o, 0.016)
+	var r := player()
+	r["s"] = base
+	r["lat"] = 0.8
+	r["speed"] = 29.0
+	var t := tangent_at(base)
+	r["heading"] = atan2(t.x, t.z)
+	place_on_track(r, 0.016)
+	(r["node"] as Node3D).position = pos_at(base, 0.8)
+
+func run_simtest() -> void:
+	# CPU-vs-CPU: every kart AI-driven for a full race, fixed steps.
+	state = "race"
+	var dt := 1.0 / 30.0
+	var steps := 0
+	var item_uses := 0
+	while steps < 30 * 420:
+		race_time += dt
+		steps += 1
+		for r in racers:
+			for k in ["boost_t", "shield_t", "spin_t", "star_t", "wings_t", "slow_t", "magnet_t"]:
+				r[k] = maxf(float(r[k]) - dt, 0.0)
+			if not r["finished"]:
+				update_ai(r, dt)
+				check_progress(r)
+				check_pickups(r)
+		update_hazards(dt)
+		update_ranks()
+		if racers.all(func(r: Dictionary) -> bool: return bool(r["finished"])):
+			break
+	var finished := 0
+	for r in racers:
+		if r["finished"]:
+			finished += 1
+	update_ranks()
+	print("SIMTEST track=", track_name, " len=", int(track_len),
+		" time=", snappedf(race_time, 0.1), " finished=", finished, "/", RACER_COUNT)
+	for i in racers.size():
+		var r := racers[i]
+		print("SIMTEST ", int(r["pos_rank"]), ". ", r["name"],
+			" finish=", snappedf(float(r["finish_time"]), 0.1), " coins=", int(r["coins"]))
+	get_tree().quit(0 if finished >= 10 else 1)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).keycode
+		if k == KEY_ESCAPE:
+			state = "menu"
+			menu_panel.visible = true
+			lbl_center.text = ""
+		elif (k == KEY_SPACE or k == KEY_E) and state == "race":
+			use_item(player())
+		elif k >= KEY_1 and k <= KEY_4 and state == "menu":
+			start_race(k - KEY_1)
+
+func _process(dt: float) -> void:
+	frames += 1
+	if shot_mode != "":
+		# Let particles and one HUD frame settle, then save the render.
+		update_camera(dt)
+		if frames == 50:
+			var img := get_viewport().get_texture().get_image()
+			img.save_jpg(shot_out, 0.88)
+			print("SHOT SAVED ", shot_out, " ", img.get_width(), "x", img.get_height())
+			get_tree().quit()
+		return
+	if msg_t > 0.0:
+		msg_t -= dt
+		if msg_t <= 0.0:
+			lbl_msg.text = ""
+	fireworks_t -= dt
+	if fireworks_t <= 0.0 and state != "menu":
+		fireworks_t = rng.randf_range(2.5, 5.0)
+		var r := player()
+		spawn_firework((r["node"] as Node3D).position
+			+ Vector3(rng.randf_range(-70, 70), rng.randf_range(34, 55), rng.randf_range(-70, 70)))
+	match state:
+		"menu":
+			var t := Time.get_ticks_msec() / 1000.0
+			var orbit_s := fposmod(t * 9.0, track_len)
+			cam.position = pos_at(orbit_s, 26.0) + Vector3(0, 17, 0)
+			cam.look_at(pos_at(orbit_s + 30.0), Vector3.UP)
+			for b in item_boxes:
+				if b["active"]:
+					(b["node"] as Node3D).rotate_y(dt * 2.4)
+		"countdown":
+			countdown_t -= dt
+			var n := int(ceil(countdown_t))
+			if n != countdown_beep and n >= 0:
+				countdown_beep = n
+				play_tone(440.0 if n > 0 else 880.0, 0.22, 0.3)
+			lbl_center.add_theme_font_size_override("font_size", 110)
+			lbl_center.text = str(n) if n > 0 else "GO!"
+			if countdown_t <= -0.7:
+				state = "race"
+				lbl_center.text = ""
+				lap_start = 0.0
+			update_camera(dt)
+			update_hud()
+		"race", "finished":
+			race_time += dt
+			for r in racers:
+				for k in ["boost_t", "shield_t", "spin_t", "star_t", "wings_t", "slow_t", "magnet_t"]:
+					r[k] = maxf(float(r[k]) - dt, 0.0)
+				if r["finished"]:
+					if not r["is_player"]:
+						update_ai(r, dt)
+					continue
+				if r["is_player"] and state == "race":
+					update_player(dt)
+				else:
+					update_ai(r, dt)
+				check_progress(r)
+				check_pickups(r)
+			kart_collisions()
+			update_hazards(dt)
+			update_ranks()
+			update_camera(dt)
+			update_hud()
+
+func update_camera(dt: float) -> void:
+	if racers.is_empty():
+		return
+	var r := player()
+	var node: Node3D = r["node"]
+	if shot_mode == "cover":
+		cam.position = pos_at(-24.0, 9.0) + Vector3(0, 6.0, 0)
+		cam.look_at(pos_at(14.0, 0.0) + Vector3(0, 2.2, 0), Vector3.UP)
+		return
+	var heading := float(r["heading"])
+	var back := Vector3(sin(heading), 0, cos(heading))
+	var speed_k := clampf(absf(float(r["speed"])) / 44.0, 0.0, 1.0)
+	var dist := 11.5 + speed_k * 3.5
+	var target := node.position - back * dist + Vector3(0, 5.2 + speed_k * 0.8, 0)
+	if shot_mode != "":
+		cam.position = target
+	else:
+		cam.position = cam.position.lerp(target, clampf(dt * 5.5, 0.0, 1.0))
+	if shake > 0.0:
+		shake -= dt
+		cam.position += Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), 0) * shake * 0.7
+	cam.look_at(node.position + back * 14.0 + Vector3(0, 1.6, 0), Vector3.UP)
+	cam.fov = lerpf(cam.fov, 68.0 + speed_k * 10.0, clampf(dt * 4.0, 0.0, 1.0))

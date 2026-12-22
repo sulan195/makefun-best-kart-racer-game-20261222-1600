@@ -1,0 +1,1 @@
+[{"name":"1-cover.jpg","query":"godot -- --shot=cover"},{"name":"2-race.jpg","query":"godot -- --shot=race"},{"name":"3-drift.jpg","query":"godot -- --shot=drift"},{"name":"4-finish.jpg","query":"godot -- --shot=finish"}]
