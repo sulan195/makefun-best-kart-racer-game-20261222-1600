@@ -12,6 +12,7 @@ const RACER_COUNT := 12
 const ITEM_NAMES := ["Ember Boost", "Paper Shield", "Ink Slick", "Firework Rocket",
 	"Coin Magnet", "Golden Star", "Lantern Bomb", "Crane Wings", "Slow Bell"]
 const ITEM_ICONS := ["BOOST", "SHIELD", "INK", "ROCKET", "MAGNET", "STAR", "BOMB", "WINGS", "BELL"]
+const SHORT_NAMES := ["You", "Mira", "Bodo", "Sister", "Tam", "Pippa", "Baron", "Nia", "Rudder", "Kiko", "Monsoon", "Lantern"]
 const CAPTAINS := ["You", "Mira the Ferryman", "Captain Bodo", "Sister Lampion",
 	"Old Tam the Netter", "Pippa Splash", "Baron Backwater", "Nia Nightmarket",
 	"Uncle Rudder", "Kiko Kite", "Madame Monsoon", "Little Lantern"]
@@ -547,6 +548,17 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 			wheels.append(w)
 			var hub := cyl(root, 0.2, 0.38, Vector3(wx, 0.46, wz), mat(Color(0.9, 0.85, 0.7), 0.4))
 			hub.rotation.z = PI / 2.0
+	if is_player:
+		var tag := Label3D.new()
+		tag.text = "YOU"
+		tag.font_size = 64
+		tag.pixel_size = 0.007
+		tag.modulate = Color(1, 0.85, 0.3, 1)
+		tag.outline_size = 12
+		tag.outline_modulate = Color(0.05, 0.1, 0.16, 0.95)
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.position = Vector3(0, 4.3, 0)
+		root.add_child(tag)
 	if not is_player:
 		var tag := Label3D.new()
 		tag.text = captain.split(" ")[0]
@@ -1237,7 +1249,7 @@ func update_hud() -> void:
 	for i in order:
 		var o := racers[i]
 		var marker := ">" if o["is_player"] else " "
-		lines.append(marker + str(int(o["pos_rank"])) + ". " + str(o["name"]).split(" ")[0])
+		lines.append(marker + str(int(o["pos_rank"])) + ". " + SHORT_NAMES[racers.find(o)])
 	lbl_tower.text = "\n".join(lines)
 	if wrong_way and state == "race":
 		lbl_center.text = "WRONG WAY"
@@ -1397,6 +1409,8 @@ func scatter_pack(frac: float, player_leads := false) -> void:
 		var ahead := float(7 - i) * 4.6 + rng.randf_range(-1.5, 1.5)
 		if player_leads and not o["is_player"]:
 			ahead = -6.0 - float(i) * 3.4
+		if ahead < 0.0:
+			ahead -= 7.0
 		o["s"] = base + ahead
 		o["lat"] = rng.randf_range(-4.2, 4.2)
 		o["speed"] = rng.randf_range(24.0, 30.0)
