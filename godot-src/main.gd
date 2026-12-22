@@ -549,9 +549,9 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 			hub.rotation.z = PI / 2.0
 	if not is_player:
 		var tag := Label3D.new()
-		tag.text = captain
-		tag.font_size = 64
-		tag.pixel_size = 0.008
+		tag.text = captain.split(" ")[0]
+		tag.font_size = 48
+		tag.pixel_size = 0.005
 		tag.modulate = Color(1, 1, 1, 0.92)
 		tag.outline_size = 10
 		tag.outline_modulate = Color(0.05, 0.1, 0.16, 0.9)
@@ -1121,9 +1121,9 @@ func build_hud() -> void:
 	var tower_bg := ColorRect.new()
 	tower_bg.color = Color(0.02, 0.05, 0.1, 0.62)
 	tower_bg.position = Vector2(994, 10)
-	tower_bg.size = Vector2(206, 322)
+	tower_bg.size = Vector2(206, 372)
 	hud.add_child(tower_bg)
-	lbl_tower = make_label("", 19, Vector2(1002, 16), Color(0.92, 0.95, 1))
+	lbl_tower = make_label("", 18, Vector2(1002, 16), Color(0.92, 0.95, 1))
 	lbl_center = make_label("", 96, Vector2(440, 250), Color(1, 0.85, 0.45),
 		HORIZONTAL_ALIGNMENT_CENTER)
 	lbl_center.size = Vector2(400, 130)
@@ -1225,8 +1225,8 @@ func update_hud() -> void:
 	lbl_time.text = fmt_time(race_time) + ("   best " + fmt_time(best_lap) if best_lap > 0 else "")
 	var item := int(r["item"])
 	lbl_item.text = "ITEM  " + (ITEM_ICONS[item] if item >= 0 else "—") \
-		+ ("   SHIELD" if float(r["shield_t"]) > 0 else "") \
-		+ ("   STAR!" if float(r["star_t"]) > 0 else "")
+		+ ("   GUARDED" if float(r["shield_t"]) > 0 else "") \
+		+ ("   INVINCIBLE!" if float(r["star_t"]) > 0 else "")
 	lbl_speed.text = str(int(absf(float(r["speed"])) * 3.6)) + " km/h"
 	var lines: Array[String] = []
 	var order: Array[int] = []
