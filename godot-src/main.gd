@@ -1118,6 +1118,11 @@ func build_hud() -> void:
 	lbl_time = make_label("0:00.00", 28, Vector2(30, 134), Color(0.85, 0.93, 1))
 	lbl_item = make_label("ITEM  —", 30, Vector2(28, 640), Color(0.6, 0.95, 1))
 	lbl_speed = make_label("0 km/h", 34, Vector2(1080, 640), Color(1, 0.9, 0.7))
+	var tower_bg := ColorRect.new()
+	tower_bg.color = Color(0.02, 0.05, 0.1, 0.62)
+	tower_bg.position = Vector2(994, 10)
+	tower_bg.size = Vector2(206, 322)
+	hud.add_child(tower_bg)
 	lbl_tower = make_label("", 19, Vector2(1002, 16), Color(0.92, 0.95, 1))
 	lbl_center = make_label("", 96, Vector2(440, 250), Color(1, 0.85, 0.45),
 		HORIZONTAL_ALIGNMENT_CENTER)
@@ -1232,7 +1237,7 @@ func update_hud() -> void:
 	for i in order:
 		var o := racers[i]
 		var marker := ">" if o["is_player"] else " "
-		lines.append(marker + str(int(o["pos_rank"])) + ". " + str(o["name"]).substr(0, 14))
+		lines.append(marker + str(int(o["pos_rank"])) + ". " + str(o["name"]).split(" ")[0])
 	lbl_tower.text = "\n".join(lines)
 	if wrong_way and state == "race":
 		lbl_center.text = "WRONG WAY"
@@ -1338,14 +1343,14 @@ func _ready() -> void:
 func pose_shot(mode: String) -> void:
 	menu_panel.visible = false
 	state = "race"
-	race_time = 74.32
-	lap_start = 40.0
-	best_lap = 41.87
-	player_coins = 14
 	var r := player()
 	match mode:
 		"cover":
 			# Grid under the vermilion gate, fireworks overhead: the climax cover.
+			race_time = 0.0
+			lap_start = 0.0
+			best_lap = 0.0
+			player_coins = 0
 			r["lap"] = 1
 			for o in racers:
 				o["speed"] = 0.0
@@ -1353,27 +1358,45 @@ func pose_shot(mode: String) -> void:
 			spawn_firework(pos_at(34, 12) + Vector3(0, 32, 0))
 			spawn_firework(pos_at(6, 2) + Vector3(0, 30, 0))
 		"race":
+			race_time = 52.41
+			lap_start = 12.0
+			best_lap = 0.0
+			player_coins = 7
 			scatter_pack(0.34)
 			r["item"] = 3
 			show_msg("Firework Rocket ready — Space!")
 		"drift":
+			race_time = 96.08
+			lap_start = 54.0
+			best_lap = 42.15
+			player_coins = 16
+			rng.seed = 777
 			scatter_pack(0.58)
+			r["speed"] = 34.0
 			r["boost_t"] = 2.0
 			r["item"] = 0
 			show_msg("Drift boost!")
 		"finish":
-			scatter_pack(0.985)
+			race_time = 131.77
+			lap_start = 90.0
+			best_lap = 41.87
+			player_coins = 23
+			scatter_pack(0.985, true)
 			r["lap"] = 3
+			r["speed"] = 31.0
 			r["item"] = 5
+			r["star_t"] = 3.0
 			show_msg("Final lap — the finish gate is yours to cross first!")
 	update_ranks()
 	update_hud()
 
-func scatter_pack(frac: float) -> void:
+func scatter_pack(frac: float, player_leads := false) -> void:
 	var base := track_len * frac
 	for i in racers.size():
 		var o := racers[i]
 		var ahead := float(7 - i) * 4.6 + rng.randf_range(-1.5, 1.5)
+		if player_leads and not o["is_player"]:
+			ahead = -6.0 - float(i) * 3.4
 		o["s"] = base + ahead
 		o["lat"] = rng.randf_range(-4.2, 4.2)
 		o["speed"] = rng.randf_range(24.0, 30.0)
