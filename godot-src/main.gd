@@ -8,6 +8,10 @@ const ROAD_HALF := 7.0
 const SAMPLES := 480
 const TOTAL_LAPS := 3
 const RACER_COUNT := 12
+# One canonical best lap for every staged shot: HUD and finish panel both
+# read best_lap, and every pose seeds it from this single value so no two
+# screenshots can contradict each other (lap 1 = 41.87 in all poses).
+const SHOT_BEST_LAP := 41.87
 
 const ITEM_NAMES := ["Ember Boost", "Paper Shield", "Ink Slick", "Firework Rocket",
 	"Coin Magnet", "Golden Star", "Lantern Bomb", "Crane Wings", "Slow Bell"]
@@ -61,6 +65,17 @@ var item_panel: ColorRect
 var item_icon: Control
 var hud_panels: Array[ColorRect] = []
 var cover_scrim: ColorRect
+var msg_panel: ColorRect
+var msg_rim: ColorRect
+var finish_scrim: ColorRect
+var finish_panel: PanelContainer
+var finish_title: Label
+var finish_subtitle: Label
+var finish_results_l: Label
+var finish_results_r: Label
+var podium_view: Control
+var blob_mat: StandardMaterial3D
+var blob_core_mat: StandardMaterial3D
 var water_mat: StandardMaterial3D
 var skid_mat: StandardMaterial3D
 var skid_marks: Array[MeshInstance3D] = []
@@ -170,13 +185,36 @@ class ItemIcon:
 				draw_circle(c + Vector2(0, -r*0.58), r*0.13, Color(0.85, 0.75, 1))
 
 
+class PodiumView:
+	# Three-step podium drawn for the finish screen: 2nd / 1st / 3rd blocks
+	# with captain names above and rank numerals inside the blocks.
+	extends Control
+	var names: Array[String] = ["", "", ""]
+	var block_colors: Array[Color] = [Color(0.78, 0.82, 0.88), Color(1.0, 0.78, 0.28),
+		Color(0.85, 0.55, 0.32)]
+	var heights: Array[float] = [64.0, 102.0, 48.0]
+	var ranks: Array[String] = ["2", "1", "3"]
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		var bw := size.x / 3.0 - 14.0
+		for i in 3:
+			var x := 7.0 + float(i) * (size.x / 3.0)
+			var h := heights[i]
+			var top := size.y - h
+			draw_rect(Rect2(x, top, bw, h), block_colors[i])
+			draw_rect(Rect2(x, top, bw, 6.0), block_colors[i].lightened(0.25))
+			draw_string(font, Vector2(x, top - 10.0), names[i],
+				HORIZONTAL_ALIGNMENT_CENTER, bw, 21, Color(0.96, 0.97, 1.0))
+			draw_string(font, Vector2(x, top + h * 0.62), ranks[i],
+				HORIZONTAL_ALIGNMENT_CENTER, bw, 40, Color(0.1, 0.12, 0.2, 0.85))
+
 class Minimap:
 	extends Control
 	var pts: Array[Vector2] = []
 	var dots: Array[Vector3] = []  # x, y in map space, z = 1 for player
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.72))
-		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 0.72, 0.35, 0.9), false, 2.0)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.48))
+		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 0.72, 0.35, 0.55), false, 2.0)
 		if pts.size() > 2:
 			var closed := PackedVector2Array(pts)
 			closed.append(pts[0])
@@ -261,6 +299,44 @@ func cyl(parent: Node, radius: float, height: float, pos: Vector3, material: Mat
 	mi.position = pos
 	parent.add_child(mi)
 	return mi
+
+func blob_shadow(parent: Node, radius_x: float, radius_z: float, y := 0.06) -> Node3D:
+	# Soft contact shadow: two stacked translucent ellipses (wide faint halo
+	# + tighter darker core) so karts and buildings sit ON the causeway
+	# instead of floating over it, even where the sun shadow misses.
+	if blob_mat == null:
+		blob_mat = StandardMaterial3D.new()
+		blob_mat.albedo_color = Color(0.01, 0.02, 0.05, 0.34)
+		blob_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		blob_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		blob_core_mat = StandardMaterial3D.new()
+		blob_core_mat.albedo_color = Color(0.01, 0.02, 0.05, 0.4)
+		blob_core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		blob_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var holder := Node3D.new()
+	holder.position.y = y
+	parent.add_child(holder)
+	for layer in [[1.0, blob_mat], [0.72, blob_core_mat]]:
+		var disc := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 1.0
+		cm.bottom_radius = 1.0
+		cm.height = 0.04
+		cm.radial_segments = 24
+		cm.material = layer[1]
+		disc.mesh = cm
+		disc.scale = Vector3(radius_x * float(layer[0]), 1.0, radius_z * float(layer[0]))
+		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(disc)
+	return holder
+
+func fade_ramp() -> Gradient:
+	# Particle alpha envelope: fade in, hold, fade out — no hard-edged puffs.
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 1.0),
+		Color(1, 1, 1, 0.0)])
+	return g
 
 func catmull(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
 	var t2 := t * t
@@ -543,6 +619,7 @@ func build_world() -> void:
 		house.position = Vector3(p.x, -1.4, p.z)
 		house.rotation.y = yaw
 		world.add_child(house)
+		blob_shadow(house, w * 0.62, d * 0.62, 0.12)
 		var wall := mat(wall_cols[town_rng.randi() % wall_cols.size()])
 		box(house, Vector3(w, h, d), Vector3(0, h * 0.5, 0), wall)
 		box(house, Vector3(w + 0.3, 0.9, d + 0.3), Vector3(0, 0.45, 0), frame_mat)
@@ -619,6 +696,7 @@ func build_world() -> void:
 		var tree := Node3D.new()
 		tree.position = Vector3(tp.x, -1.4, tp.z)
 		world.add_child(tree)
+		blob_shadow(tree, 2.0, 2.0, 0.12)
 		cyl(tree, 0.22, 2.6, Vector3(0, 1.3, 0), mat(Color(0.3, 0.2, 0.13)))
 		var blossom := town_rng.randf() < 0.22
 		var leaf := mat(Color(0.85, 0.55, 0.65)) if blossom else mat(Color(0.1, 0.38, 0.34))
@@ -637,6 +715,7 @@ func build_world() -> void:
 			stall.position = Vector3(sp.x, -0.35, sp.z)
 			stall.rotation.y = atan2(st.x, st.z) + (PI / 2.0 if side2 > 0 else -PI / 2.0)
 			world.add_child(stall)
+			blob_shadow(stall, 2.4, 1.5, 0.08)
 			box(stall, Vector3(3.4, 1.1, 1.6), Vector3(0, 0.55, 0), mat(Color(0.45, 0.3, 0.18)))
 			box(stall, Vector3(3.2, 0.5, 1.3), Vector3(0, 1.35, 0),
 				mat(awning_cols[stall_i % awning_cols.size()], 0.25))
@@ -855,6 +934,7 @@ func build_pickups() -> void:
 
 func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	var root := Node3D.new()
+	var blob := blob_shadow(root, 1.45, 2.15)
 	var body_mat := mat(color, 0.15, 0.4)
 	var dark := mat(Color(0.12, 0.12, 0.16), 0.0, 0.6)
 	# Hull like a little festival boat-kart: tapered nose, lantern mast astern.
@@ -938,14 +1018,14 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	# Star/shield aura shell + boost flame cone + drift sparks: power states
 	# must read in a still frame, not only in HUD text.
 	var aura_mat := StandardMaterial3D.new()
-	aura_mat.albedo_color = Color(1.0, 0.8, 0.3, 0.2)
+	aura_mat.albedo_color = Color(1.0, 0.8, 0.3, 0.11)
 	aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	aura_mat.emission_enabled = true
 	aura_mat.emission = Color(1.0, 0.75, 0.25)
-	aura_mat.emission_energy_multiplier = 1.1
+	aura_mat.emission_energy_multiplier = 0.7
 	aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	aura_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var aura := sphere(root, 2.0, Vector3(0, 1.0, 0), aura_mat, 0.72)
+	var aura := sphere(root, 1.85, Vector3(0, 1.0, 0), aura_mat, 0.66)
 	aura.material_override = aura_mat
 	aura.visible = false
 	aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -957,33 +1037,33 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	for si in 6:
 		var sa := TAU * float(si) / 6.0
 		var gem := MeshInstance3D.new()
-		var gm := CylinderMesh.new()
-		gm.top_radius = 0.0
-		gm.bottom_radius = 0.3
-		gm.height = 0.62
-		gm.radial_segments = 4
-		gm.material = mat(Color(1.0, 0.82, 0.25), 1.5)
+		var gm := SphereMesh.new()
+		gm.radius = 0.24
+		gm.height = 0.72
+		gm.radial_segments = 8
+		gm.rings = 4
+		gm.material = mat(Color(1.0, 0.82, 0.25), 1.15)
 		gem.mesh = gm
 		gem.position = Vector3(cos(sa) * 1.95, sin(sa * 2.0) * 0.35, sin(sa) * 1.95)
-		gem.rotation = Vector3(PI, sa, 0)
+		gem.rotation = Vector3(0.5, sa, 0.35)
 		gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		star_ring.add_child(gem)
 	var cone_mat := StandardMaterial3D.new()
-	cone_mat.albedo_color = Color(0.4, 0.9, 1.0, 0.55)
+	cone_mat.albedo_color = Color(0.4, 0.9, 1.0, 0.17)
 	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	cone_mat.emission_enabled = true
 	cone_mat.emission = Color(0.35, 0.85, 1.0)
-	cone_mat.emission_energy_multiplier = 1.3
+	cone_mat.emission_energy_multiplier = 0.85
 	cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var cone := MeshInstance3D.new()
 	var cone_mesh := CylinderMesh.new()
 	cone_mesh.top_radius = 0.1
-	cone_mesh.bottom_radius = 0.78
-	cone_mesh.height = 3.1
+	cone_mesh.bottom_radius = 0.6
+	cone_mesh.height = 2.7
 	cone_mesh.radial_segments = 12
 	cone_mesh.material = cone_mat
 	cone.mesh = cone_mesh
-	cone.position = Vector3(0, 0.55, -3.3)
+	cone.position = Vector3(0, 0.55, -3.05)
 	cone.rotation.x = -PI / 2.0
 	cone.visible = false
 	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -991,15 +1071,15 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	var core := MeshInstance3D.new()
 	var core_mesh := CylinderMesh.new()
 	core_mesh.top_radius = 0.05
-	core_mesh.bottom_radius = 0.4
+	core_mesh.bottom_radius = 0.3
 	core_mesh.height = 2.2
 	core_mesh.radial_segments = 10
 	var core_mat := StandardMaterial3D.new()
-	core_mat.albedo_color = Color(1.0, 0.92, 0.65, 0.85)
+	core_mat.albedo_color = Color(1.0, 0.92, 0.65, 0.34)
 	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	core_mat.emission_enabled = true
 	core_mat.emission = Color(1.0, 0.8, 0.4)
-	core_mat.emission_energy_multiplier = 1.6
+	core_mat.emission_energy_multiplier = 1.1
 	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	core_mesh.material = core_mat
 	core.mesh = core_mesh
@@ -1009,7 +1089,7 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(core)
 	var sparks := CPUParticles3D.new()
-	sparks.amount = 130
+	sparks.amount = 90
 	sparks.preprocess = 0.55
 	sparks.lifetime = 0.5
 	sparks.direction = Vector3(0, 0.35, -1)
@@ -1017,23 +1097,25 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	sparks.initial_velocity_min = 4.0
 	sparks.initial_velocity_max = 9.0
 	sparks.gravity = Vector3(0, -7, 0)
-	sparks.scale_amount_min = 0.16
-	sparks.scale_amount_max = 0.42
-	sparks.color = Color(1.0, 0.72, 0.3, 0.95)
+	sparks.scale_amount_min = 0.11
+	sparks.scale_amount_max = 0.28
+	sparks.color = Color(1.0, 0.72, 0.3, 0.8)
+	sparks.color_ramp = fade_ramp()
 	sparks.position = Vector3(0, 0.3, -1.3)
 	sparks.emitting = false
 	root.add_child(sparks)
 	var flame := CPUParticles3D.new()
-	flame.amount = 80
+	flame.amount = 60
 	flame.preprocess = 0.5
 	flame.lifetime = 0.45
 	flame.direction = Vector3(0, 0.25, -1)
 	flame.spread = 16.0
 	flame.initial_velocity_min = 7.0
 	flame.initial_velocity_max = 12.0
-	flame.scale_amount_min = 0.3
-	flame.scale_amount_max = 0.68
-	flame.color = Color(0.45, 0.9, 1.0, 0.9)
+	flame.scale_amount_min = 0.2
+	flame.scale_amount_max = 0.46
+	flame.color = Color(0.45, 0.9, 1.0, 0.62)
+	flame.color_ramp = fade_ramp()
 	flame.position = Vector3(0, 0.55, -1.75)
 	flame.emitting = false
 	root.add_child(flame)
@@ -1042,13 +1124,23 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	root.add_child(streaks)
 	var streak_rng := RandomNumberGenerator.new()
 	streak_rng.seed = 4242
-	for si2 in 18:
+	var streak_mats: Array[StandardMaterial3D] = []
+	for sc in [Color(1.0, 0.72, 0.28, 0.55), Color(1.0, 0.9, 0.5, 0.7)]:
+		var sm2 := StandardMaterial3D.new()
+		sm2.albedo_color = sc
+		sm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm2.emission_enabled = true
+		sm2.emission = Color(sc.r, sc.g, sc.b)
+		sm2.emission_energy_multiplier = 0.9
+		sm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		streak_mats.append(sm2)
+	for si2 in 14:
 		var side3 := -0.95 if si2 % 2 == 0 else 0.95
-		var streak := box(streaks, Vector3(0.11, 0.11, streak_rng.randf_range(0.9, 1.9)),
+		var streak := box(streaks, Vector3(0.07, 0.07, streak_rng.randf_range(0.7, 1.4)),
 			Vector3(side3 + streak_rng.randf_range(-0.25, 0.25),
 				streak_rng.randf_range(0.15, 0.65),
 				-1.5 - streak_rng.randf_range(0.0, 1.6)),
-			mat(Color(1.0, 0.72, 0.28) if si2 % 3 else Color(1.0, 0.9, 0.5), 1.6))
+			streak_mats[0] if si2 % 3 else streak_mats[1])
 		streak.rotation = Vector3(streak_rng.randf_range(-0.25, 0.1),
 			streak_rng.randf_range(-0.35, 0.35), 0)
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1062,13 +1154,14 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	spray.gravity = Vector3(0, -9, 0)
 	spray.scale_amount_min = 0.1
 	spray.scale_amount_max = 0.22
-	spray.color = Color(0.75, 0.92, 1.0, 0.75)
+	spray.color = Color(0.75, 0.92, 1.0, 0.6)
+	spray.color_ramp = fade_ramp()
 	spray.position = Vector3(0, 0.25, -1.6)
 	spray.emitting = false
 	root.add_child(spray)
 	return {"node": root, "wheels": wheels, "lantern": lantern, "flame": flame, "spray": spray,
 		"aura": aura, "cone": cone, "core": core, "star_ring": star_ring,
-		"sparks": sparks, "streaks": streaks, "tag": tag}
+		"sparks": sparks, "streaks": streaks, "tag": tag, "blob": blob}
 
 func reset_race() -> void:
 	for r in racers:
@@ -1104,7 +1197,7 @@ func reset_race() -> void:
 		racers.append({
 			"node": node, "wheels": built["wheels"], "flame": built["flame"],
 			"spray": built["spray"], "aura": built["aura"], "cone": built["cone"], "core": built["core"],
-			"star_ring": built["star_ring"],
+			"star_ring": built["star_ring"], "blob": built["blob"],
 			"sparks": built["sparks"], "streaks": built["streaks"], "tag": built["tag"],
 			"name": CAPTAINS[i], "is_player": is_player,
 			"s": s0, "lat": lat0, "speed": 0.0, "heading": atan2(t.x, t.z),
@@ -1239,6 +1332,9 @@ func hit_racer(r: Dictionary, source: String) -> void:
 func show_msg(text: String) -> void:
 	lbl_msg.text = text
 	msg_t = 2.6
+	if msg_panel:
+		msg_panel.visible = text != ""
+		msg_rim.visible = text != ""
 
 func ordinal(n: int) -> String:
 	match n:
@@ -1314,6 +1410,12 @@ func place_on_track(r: Dictionary, dt: float) -> void:
 	spin_wheels(r, dt)
 
 func spin_wheels(r: Dictionary, dt: float) -> void:
+	# Contact shadow stays glued to the road and shrinks as the kart lifts.
+	var blob := r["blob"] as Node3D
+	var air := float(r["air_y"])
+	blob.position.y = 0.06 - air
+	var shrink := clampf(1.0 - air * 0.09, 0.55, 1.0)
+	blob.scale = Vector3(shrink, 1.0, shrink)
 	for w in r["wheels"]:
 		(w as MeshInstance3D).rotate_object_local(Vector3.RIGHT, float(r["speed"]) * dt / 0.46)
 	var boosting := float(r["boost_t"]) > 0.0
@@ -1329,11 +1431,11 @@ func spin_wheels(r: Dictionary, dt: float) -> void:
 	var aura := r["aura"] as MeshInstance3D
 	if float(r["star_t"]) > 0.0:
 		aura.visible = true
-		(aura.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.8, 0.3, 0.2)
+		(aura.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.8, 0.3, 0.11)
 		(aura.material_override as StandardMaterial3D).emission = Color(1.0, 0.75, 0.25)
 	elif float(r["shield_t"]) > 0.0:
 		aura.visible = true
-		(aura.material_override as StandardMaterial3D).albedo_color = Color(0.45, 0.8, 1.0, 0.28)
+		(aura.material_override as StandardMaterial3D).albedo_color = Color(0.45, 0.8, 1.0, 0.15)
 		(aura.material_override as StandardMaterial3D).emission = Color(0.4, 0.75, 1.0)
 	else:
 		aura.visible = false
@@ -1634,13 +1736,13 @@ func make_label(text: String, size: int, pos: Vector2, color := Color.WHITE,
 	hud.add_child(l)
 	return l
 
-func hud_panel(pos: Vector2, size: Vector2, alpha := 0.82) -> ColorRect:
-	# Opaque-enough backing so bunting/flags behind the HUD never collide
-	# with the text; thin gold rim ties it to the festival palette.
+func hud_panel(pos: Vector2, size: Vector2, alpha := 0.52) -> ColorRect:
+	# Translucent backing: just enough contrast for the text (plus its drop
+	# shadow) without walling off a third of the screen; hairline gold rim.
 	var rim := ColorRect.new()
-	rim.color = Color(1.0, 0.72, 0.35, 0.85)
-	rim.position = pos - Vector2(2, 2)
-	rim.size = size + Vector2(4, 4)
+	rim.color = Color(1.0, 0.72, 0.35, 0.45)
+	rim.position = pos - Vector2(1, 1)
+	rim.size = size + Vector2(2, 2)
 	hud.add_child(rim)
 	hud_panels.append(rim)
 	var bg := ColorRect.new()
@@ -1654,18 +1756,18 @@ func hud_panel(pos: Vector2, size: Vector2, alpha := 0.82) -> ColorRect:
 func build_hud() -> void:
 	hud = CanvasLayer.new()
 	add_child(hud)
-	hud_panel(Vector2(16, 12), Vector2(348, 164))
-	lbl_pos = make_label("8th / 12", 64, Vector2(32, 16), Color(1, 0.85, 0.45))
-	lbl_lap = make_label("LAP 1/3", 34, Vector2(34, 94))
-	lbl_time = make_label("0:00.00", 28, Vector2(34, 136), Color(0.85, 0.93, 1))
-	item_panel = hud_panel(Vector2(20, 614), Vector2(392, 84))
+	hud_panel(Vector2(14, 10), Vector2(298, 136), 0.55)
+	lbl_pos = make_label("8th / 12", 52, Vector2(28, 12), Color(1, 0.85, 0.45))
+	lbl_lap = make_label("LAP 1/3", 28, Vector2(30, 76))
+	lbl_time = make_label("0:00.00", 24, Vector2(30, 110), Color(0.85, 0.93, 1))
+	item_panel = hud_panel(Vector2(16, 642), Vector2(302, 64), 0.55)
 	item_icon = ItemIcon.new()
-	item_icon.position = Vector2(32, 622)
-	item_icon.size = Vector2(68, 68)
+	item_icon.position = Vector2(24, 648)
+	item_icon.size = Vector2(52, 52)
 	hud.add_child(item_icon)
-	lbl_item = make_label("ITEM  —", 30, Vector2(112, 640), Color(0.6, 0.95, 1))
-	hud_panel(Vector2(1064, 624), Vector2(196, 74))
-	lbl_speed = make_label("0 km/h", 36, Vector2(1084, 640), Color(1, 0.9, 0.7))
+	lbl_item = make_label("ITEM  —", 26, Vector2(88, 658), Color(0.6, 0.95, 1))
+	hud_panel(Vector2(1112, 650), Vector2(152, 56), 0.55)
+	lbl_speed = make_label("0 km/h", 30, Vector2(1128, 660), Color(1, 0.9, 0.7))
 	# Cover key art: title block at the TOP over a dark scrim, so the text
 	# never collides with the hero kart in the lower frame.
 	cover_scrim = ColorRect.new()
@@ -1680,20 +1782,117 @@ func build_hud() -> void:
 		27, Vector2(48, 122), Color(0.92, 0.95, 1))
 	lbl_title.visible = false
 	lbl_subtitle.visible = false
-	tower_bg = hud_panel(Vector2(1006, 10), Vector2(254, 372), 0.88)
-	lbl_tower = make_label("", 19, Vector2(1020, 18), Color(0.92, 0.95, 1))
+	tower_bg = hud_panel(Vector2(1068, 10), Vector2(198, 354), 0.55)
+	lbl_tower = make_label("", 17, Vector2(1080, 16), Color(0.92, 0.95, 1))
 	lbl_center = make_label("", 96, Vector2(440, 250), Color(1, 0.85, 0.45),
 		HORIZONTAL_ALIGNMENT_CENTER)
 	lbl_center.size = Vector2(400, 130)
-	hud_panel(Vector2(228, 548), Vector2(824, 58), 0.66)
-	lbl_msg = make_label("", 32, Vector2(240, 558), Color(1, 0.92, 0.75),
+	hud_panel(Vector2(320, 594), Vector2(640, 44), 0.45)
+	msg_panel = hud_panels[hud_panels.size() - 1]
+	msg_rim = hud_panels[hud_panels.size() - 2]
+	msg_panel.visible = false
+	msg_rim.visible = false
+	lbl_msg = make_label("", 26, Vector2(330, 602), Color(1, 0.92, 0.75),
 		HORIZONTAL_ALIGNMENT_CENTER)
-	lbl_msg.size = Vector2(800, 48)
+	lbl_msg.size = Vector2(620, 36)
 	minimap = Minimap.new()
-	minimap.position = Vector2(28, 412)
-	minimap.size = Vector2(190, 190)
+	minimap.position = Vector2(20, 476)
+	minimap.size = Vector2(150, 150)
 	hud.add_child(minimap)
+	build_finish_panel()
 	build_menu()
+
+func build_finish_panel() -> void:
+	# Results / podium screen shown the moment the player crosses the line:
+	# final position, total time, best lap (the same best_lap the HUD reads),
+	# a three-step podium and the full 12-kart classification.
+	finish_scrim = ColorRect.new()
+	finish_scrim.color = Color(0.02, 0.04, 0.1, 0.3)
+	finish_scrim.position = Vector2.ZERO
+	finish_scrim.size = Vector2(1280, 720)
+	finish_scrim.visible = false
+	hud.add_child(finish_scrim)
+	finish_panel = PanelContainer.new()
+	finish_panel.position = Vector2(320, 84)
+	finish_panel.size = Vector2(640, 428)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.08, 0.15, 0.9)
+	style.border_color = Color(1.0, 0.72, 0.35, 0.9)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(16)
+	style.set_content_margin_all(22)
+	finish_panel.add_theme_stylebox_override("panel", style)
+	finish_panel.visible = false
+	hud.add_child(finish_panel)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	finish_panel.add_child(vbox)
+	finish_title = Label.new()
+	finish_title.add_theme_font_size_override("font_size", 42)
+	finish_title.add_theme_color_override("font_color", Color(1, 0.82, 0.45))
+	finish_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(finish_title)
+	finish_subtitle = Label.new()
+	finish_subtitle.add_theme_font_size_override("font_size", 23)
+	finish_subtitle.add_theme_color_override("font_color", Color(0.9, 0.94, 1))
+	finish_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(finish_subtitle)
+	podium_view = PodiumView.new()
+	podium_view.custom_minimum_size = Vector2(596, 148)
+	vbox.add_child(podium_view)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 36)
+	vbox.add_child(cols)
+	finish_results_l = Label.new()
+	finish_results_r = Label.new()
+	for lbl in [finish_results_l, finish_results_r]:
+		lbl.add_theme_font_size_override("font_size", 19)
+		lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1))
+		cols.add_child(lbl)
+	var footer := Label.new()
+	footer.text = "Esc for menu — pick another canal and race again"
+	footer.add_theme_font_size_override("font_size", 17)
+	footer.add_theme_color_override("font_color", Color(0.7, 0.82, 0.92))
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(footer)
+
+func show_finish_panel() -> void:
+	update_ranks()
+	var order: Array[int] = []
+	for i in racers.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return int(racers[a]["pos_rank"]) < int(racers[b]["pos_rank"]))
+	var r := player()
+	var rank := int(r["pos_rank"])
+	var total := float(r["finish_time"]) if float(r["finish_time"]) > 0.0 else race_time
+	finish_title.text = "FINISH — " + ordinal(rank) + " OF 12"
+	finish_subtitle.text = track_name + " · total " + fmt_time(total) \
+		+ " · best lap " + fmt_time(best_lap) + " · " + str(player_coins) + " coins"
+	var pv := podium_view as PodiumView
+	# Display order 2nd, 1st, 3rd.
+	pv.names = [SHORT_NAMES[order[1]], SHORT_NAMES[order[0]], SHORT_NAMES[order[2]]]
+	pv.queue_redraw()
+	var left: Array[String] = []
+	var right: Array[String] = []
+	for pos in order.size():
+		var o := racers[order[pos]]
+		var line: String = str(pos + 1) + ". " + SHORT_NAMES[order[pos]]
+		if o["finished"]:
+			line += "  " + fmt_time(float(o["finish_time"]))
+		else:
+			line += "  still racing"
+		if o["is_player"]:
+			line = "> " + line
+		(left if pos < 6 else right).append(line)
+	finish_results_l.text = "\n".join(left)
+	finish_results_r.text = "\n".join(right)
+	finish_scrim.visible = true
+	finish_panel.visible = true
+	if msg_panel:
+		msg_panel.visible = false
+		msg_rim.visible = false
+	lbl_msg.text = ""
 
 func build_menu() -> void:
 	menu_panel = PanelContainer.new()
@@ -1749,6 +1948,8 @@ func start_race(idx: int) -> void:
 	reset_race()
 	setup_minimap()
 	menu_panel.visible = false
+	finish_panel.visible = false
+	finish_scrim.visible = false
 	state = "countdown"
 	countdown_t = 3.6
 	countdown_beep = 4
@@ -1770,8 +1971,8 @@ func setup_minimap() -> void:
 	for i in range(0, SAMPLES, 6):
 		var p := samples[i]
 		mm.pts.append(Vector2(
-			14.0 + (p.x - min_x) / maxf(max_x - min_x, 1.0) * 162.0,
-			14.0 + (p.z - min_z) / maxf(max_z - min_z, 1.0) * 162.0))
+			14.0 + (p.x - min_x) / maxf(max_x - min_x, 1.0) * 122.0,
+			14.0 + (p.z - min_z) / maxf(max_z - min_z, 1.0) * 122.0))
 	mm.set_meta("bounds", [min_x, max_x, min_z, max_z])
 
 func update_hud() -> void:
@@ -1805,7 +2006,7 @@ func update_hud() -> void:
 	if wrong_way and state == "race":
 		lbl_center.text = "WRONG WAY"
 		lbl_center.add_theme_font_size_override("font_size", 54)
-	elif state != "countdown":
+	elif state != "countdown" and state != "finished":
 		lbl_center.text = ""
 	# Rival name tags only near the player: no clutter at the horizon.
 	var ppos: Vector3 = (r["node"] as Node3D).position
@@ -1820,8 +2021,8 @@ func update_hud() -> void:
 		for o in racers:
 			var p: Vector3 = (o["node"] as Node3D).position
 			mm.dots.append(Vector3(
-				14.0 + (p.x - float(b[0])) / maxf(float(b[1]) - float(b[0]), 1.0) * 162.0,
-				14.0 + (p.z - float(b[2])) / maxf(float(b[3]) - float(b[2]), 1.0) * 162.0,
+				14.0 + (p.x - float(b[0])) / maxf(float(b[1]) - float(b[0]), 1.0) * 122.0,
+				14.0 + (p.z - float(b[2])) / maxf(float(b[3]) - float(b[2]), 1.0) * 122.0,
 				1.0 if o["is_player"] else 0.0))
 		mm.queue_redraw()
 
@@ -1829,11 +2030,8 @@ func finish_race() -> void:
 	state = "finished"
 	update_ranks()
 	var r := player()
-	var rank := int(r["pos_rank"])
-	lbl_center.add_theme_font_size_override("font_size", 72)
-	lbl_center.text = ordinal(rank) + "!"
-	show_msg("You finished " + ordinal(rank) + " of 12 in " + fmt_time(race_time)
-		+ " · best lap " + fmt_time(best_lap) + " · " + str(player_coins) + " coins. Esc for menu.")
+	lbl_center.text = ""
+	show_finish_panel()
 	for i in 6:
 		spawn_firework((r["node"] as Node3D).position + Vector3(rng.randf_range(-25, 25),
 			rng.randf_range(18, 34), rng.randf_range(-25, 25)))
@@ -1923,7 +2121,7 @@ func pose_shot(mode: String) -> void:
 			# pack + vermilion gate + fireworks behind, title overlay only.
 			race_time = 0.0
 			lap_start = 0.0
-			best_lap = 0.0
+			best_lap = -1.0
 			player_coins = 0
 			r["lap"] = 1
 			for o in racers:
@@ -1947,8 +2145,8 @@ func pose_shot(mode: String) -> void:
 			spawn_firework(pos_at(8, 4) + Vector3(0, 33, 0))
 		"race":
 			race_time = 57.90
-			lap_start = 43.20
-			best_lap = 43.20
+			lap_start = SHOT_BEST_LAP
+			best_lap = SHOT_BEST_LAP
 			player_coins = 7
 			rng.seed = 31337
 			scatter_pack(0.34)
@@ -1956,8 +2154,8 @@ func pose_shot(mode: String) -> void:
 			show_msg("Firework Rocket ready — Space!")
 		"drift":
 			race_time = 66.15
-			lap_start = 42.15
-			best_lap = 42.15
+			lap_start = SHOT_BEST_LAP
+			best_lap = SHOT_BEST_LAP
 			player_coins = 16
 			rng.seed = 777
 			scatter_pack(0.60)
@@ -1979,9 +2177,12 @@ func pose_shot(mode: String) -> void:
 					spawn_skid(pos_at(ss, 0.8 + wx + float(k) * 0.16), syaw)
 			show_msg("Drift boost!")
 		"finish":
-			race_time = 124.40
-			lap_start = 84.02
-			best_lap = 41.87
+			# Just crossed the line 1st: laps 41.87 + 43.33 + 42.20 = 127.40,
+			# best lap is the same SHOT_BEST_LAP the HUD showed all race, and
+			# the results/podium panel is up over the finish gate.
+			race_time = 127.40
+			lap_start = 85.20
+			best_lap = SHOT_BEST_LAP
 			player_coins = 23
 			rng.seed = 2026
 			scatter_pack(0.985, true)
@@ -1990,9 +2191,14 @@ func pose_shot(mode: String) -> void:
 			r["item"] = 5
 			r["star_t"] = 3.0
 			r["boost_t"] = 1.5
+			state = "finished"
+			update_ranks()
+			for o in racers:
+				o["finished"] = true
+				o["finish_time"] = race_time + float(int(o["pos_rank"]) - 1) * 1.35
 			spawn_firework(pos_at(16, -12) + Vector3(0, 28, 0))
 			spawn_firework(pos_at(30, 12) + Vector3(0, 34, 0))
-			show_msg("Final lap — the finish gate is yours to cross first!")
+			show_finish_panel()
 	for o in racers:
 		spin_wheels(o, 0.016)
 	update_ranks()
@@ -2078,6 +2284,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k == KEY_ESCAPE:
 			state = "menu"
 			menu_panel.visible = true
+			finish_panel.visible = false
+			finish_scrim.visible = false
 			lbl_center.text = ""
 		elif (k == KEY_SPACE or k == KEY_E) and state == "race":
 			use_item(player())
@@ -2102,6 +2310,9 @@ func _process(dt: float) -> void:
 		msg_t -= dt
 		if msg_t <= 0.0:
 			lbl_msg.text = ""
+			if msg_panel:
+				msg_panel.visible = false
+				msg_rim.visible = false
 	fireworks_t -= dt
 	if fireworks_t <= 0.0 and state != "menu":
 		fireworks_t = rng.randf_range(2.5, 5.0)
