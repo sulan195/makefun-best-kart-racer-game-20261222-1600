@@ -58,7 +58,9 @@ var lbl_title: Label
 var lbl_subtitle: Label
 var tower_bg: ColorRect
 var item_panel: ColorRect
-var item_swatch: ColorRect
+var item_icon: Control
+var hud_panels: Array[ColorRect] = []
+var cover_scrim: ColorRect
 var water_mat: StandardMaterial3D
 var skid_mat: StandardMaterial3D
 var skid_marks: Array[MeshInstance3D] = []
@@ -77,6 +79,96 @@ var player_coins := 0
 var best_lap := -1.0
 var lap_start := 0.0
 var wrong_way := false
+
+class ItemIcon:
+	extends Control
+	var item := -1
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5
+		# Rounded dark slot with a gold rim: the glyph sits in a real slot,
+		# never a bare colour square.
+		draw_circle(c, r, Color(0.05, 0.12, 0.2, 0.95))
+		draw_arc(c, r - 1.5, 0, TAU, 40, Color(1, 0.72, 0.35), 3.0)
+		if item < 0:
+			draw_line(c + Vector2(-r * 0.45, 0), c + Vector2(r * 0.45, 0),
+				Color(0.6, 0.7, 0.8), 5.0)
+			return
+		var col: Color = ITEM_COLORS[item]
+		match item:
+			0:  # Ember Boost: flame teardrop + inner core
+				var flame := PackedVector2Array()
+				for i in 17:
+					var a := TAU * float(i) / 16.0
+					var rr := r * (0.72 - 0.34 * maxf(sin(a), 0.0))
+					flame.append(c + Vector2(cos(a) * rr * 0.72, sin(a) * rr - r * 0.08))
+				draw_colored_polygon(flame, Color(1, 0.5, 0.18))
+				draw_circle(c + Vector2(0, r * 0.22), r * 0.3, Color(1, 0.85, 0.35))
+			1:  # Paper Shield: shield outline
+				var sh := PackedVector2Array([c + Vector2(-r*0.55, -r*0.6),
+					c + Vector2(r*0.55, -r*0.6), c + Vector2(r*0.55, r*0.05),
+					c + Vector2(0, r*0.72), c + Vector2(-r*0.55, r*0.05)])
+				draw_colored_polygon(sh, col)
+				draw_circle(c + Vector2(0, -r*0.08), r*0.2, Color(0.9, 0.97, 1))
+			2:  # Ink Slick: droplet
+				draw_circle(c + Vector2(0, r*0.18), r*0.48, Color(0.16, 0.16, 0.4))
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-r*0.34, r*0.05),
+					c + Vector2(r*0.34, r*0.05), c + Vector2(0, -r*0.75)]),
+					Color(0.16, 0.16, 0.4))
+				draw_circle(c + Vector2(-r*0.16, r*0.1), r*0.12, Color(0.75, 0.85, 1))
+			3:  # Firework Rocket: body, nose, fins, spark trail
+				draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r*0.8),
+					c + Vector2(r*0.34, -r*0.25), c + Vector2(-r*0.34, -r*0.25)]),
+					Color(1, 0.82, 0.3))
+				draw_rect(Rect2(c + Vector2(-r*0.34, -r*0.28), Vector2(r*0.68, r*0.72)), col)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-r*0.34, r*0.1),
+					c + Vector2(-r*0.66, r*0.55), c + Vector2(-r*0.34, r*0.45)]),
+					Color(0.85, 0.25, 0.18))
+				draw_colored_polygon(PackedVector2Array([c + Vector2(r*0.34, r*0.1),
+					c + Vector2(r*0.66, r*0.55), c + Vector2(r*0.34, r*0.45)]),
+					Color(0.85, 0.25, 0.18))
+				draw_circle(c + Vector2(0, -r*0.02), r*0.15, Color(0.9, 0.97, 1))
+				for k in 3:
+					draw_circle(c + Vector2((float(k) - 1.0) * r * 0.22, r * (0.58 + 0.14 * float(k % 2))),
+						r * 0.09, Color(1, 0.75, 0.3))
+			4:  # Coin Magnet: horseshoe
+				draw_arc(c + Vector2(0, -r*0.1), r*0.52, PI, TAU, 28, Color(0.9, 0.25, 0.2), r*0.34)
+				draw_rect(Rect2(c + Vector2(-r*0.69, -r*0.12), Vector2(r*0.34, r*0.62)), Color(0.9, 0.25, 0.2))
+				draw_rect(Rect2(c + Vector2(r*0.35, -r*0.12), Vector2(r*0.34, r*0.62)), Color(0.9, 0.25, 0.2))
+				draw_rect(Rect2(c + Vector2(-r*0.69, r*0.32), Vector2(r*0.34, r*0.2)), Color(0.92, 0.94, 0.96))
+				draw_rect(Rect2(c + Vector2(r*0.35, r*0.32), Vector2(r*0.34, r*0.2)), Color(0.92, 0.94, 0.96))
+			5:  # Golden Star: five-point star
+				var star := PackedVector2Array()
+				for i in 11:
+					var a := -PI / 2.0 + PI * float(i) / 5.0
+					var rr := r * (0.78 if i % 2 == 0 else 0.34)
+					star.append(c + Vector2(cos(a), sin(a)) * rr)
+				draw_colored_polygon(star, Color(1, 0.82, 0.25))
+				draw_circle(c, r*0.14, Color(1, 0.95, 0.6))
+			6:  # Lantern Bomb: round bomb + lit fuse
+				draw_circle(c + Vector2(0, r*0.16), r*0.55, Color(0.14, 0.14, 0.2))
+				draw_arc(c + Vector2(0, r*0.16), r*0.55, PI * 0.9, PI * 1.7, 20,
+					Color(0.85, 0.9, 1), 4.0)
+				draw_line(c + Vector2(0, -r*0.38), c + Vector2(r*0.3, -r*0.68),
+					Color(0.8, 0.6, 0.35), 5.0)
+				draw_circle(c + Vector2(r*0.36, -r*0.72), r*0.13, Color(1, 0.7, 0.25))
+			7:  # Crane Wings: two swept wings
+				for side in [-1.0, 1.0]:
+					var wing := PackedVector2Array([c + Vector2(side * r * 0.08, r * 0.3),
+						c + Vector2(side * r * 0.85, -r * 0.55),
+						c + Vector2(side * r * 0.78, -r * 0.05),
+						c + Vector2(side * r * 0.42, r * 0.05),
+						c + Vector2(side * r * 0.6, r * 0.38)])
+					draw_colored_polygon(wing, Color(0.93, 0.97, 1))
+			8:  # Slow Bell: bell + clapper
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-r*0.5, r*0.35),
+					c + Vector2(-r*0.34, -r*0.45), c + Vector2(r*0.34, -r*0.45),
+					c + Vector2(r*0.5, r*0.35)]), col)
+				draw_rect(Rect2(c + Vector2(-r*0.58, r*0.32), Vector2(r*1.16, r*0.16)),
+					Color(0.55, 0.4, 0.85))
+				draw_circle(c + Vector2(0, r*0.62), r*0.14, Color(1, 0.85, 0.4))
+				draw_circle(c + Vector2(0, -r*0.58), r*0.13, Color(0.85, 0.75, 1))
+
 
 class Minimap:
 	extends Control
@@ -571,15 +663,15 @@ func build_world() -> void:
 		for k in 13:
 			var u := float(k) / 12.0
 			var lx := lerpf(-ROAD_HALF - 1.2, ROAD_HALF + 1.2, u)
-			var sag := 7.4 - 1.7 * sin(u * PI)
-			var flag := box(world, Vector3(0.46, 0.62, 0.05),
+			var sag := 8.8 - 1.4 * sin(u * PI)
+			var flag := box(world, Vector3(0.4, 0.54, 0.05),
 				bp + bbasis * Vector3(lx, sag, 0),
 				mat(flag_cols[(k + bunt_i) % flag_cols.size()], 0.3), byaw)
 			flag.rotation.z = cos(u * PI) * 0.35
 			if k < 12:
 				var u2 := float(k + 1) / 12.0
 				var lx2 := lerpf(-ROAD_HALF - 1.2, ROAD_HALF + 1.2, u2)
-				var sag2 := 7.4 - 1.7 * sin(u2 * PI)
+				var sag2 := 8.8 - 1.4 * sin(u2 * PI)
 				var seg := box(world, Vector3(absf(lx2 - lx) + 0.1, 0.035, 0.035),
 					bp + bbasis * Vector3((lx + lx2) * 0.5, (sag + sag2) * 0.5 + 0.34, 0),
 					frame_mat, byaw)
@@ -811,29 +903,27 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 			hub.rotation.z = PI / 2.0
 	var tag: Label3D = null
 	if is_player:
-		# Gold ring under the kart + chevron above the driver: attached to the
-		# kart in every frame, unlike a floating text tag.
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 1.62
-		tm.outer_radius = 1.92
-		tm.rings = 28
-		tm.ring_segments = 8
-		tm.material = mat(Color(1.0, 0.78, 0.28), 1.15)
-		ring.mesh = tm
-		ring.position = Vector3(0, 0.1, 0)
-		root.add_child(ring)
-		var chev := MeshInstance3D.new()
-		var cm2 := CylinderMesh.new()
-		cm2.top_radius = 0.0
-		cm2.bottom_radius = 0.34
-		cm2.height = 0.56
-		cm2.radial_segments = 4
-		cm2.material = mat(Color(1.0, 0.78, 0.28), 1.15)
-		chev.mesh = cm2
-		chev.position = Vector3(0, 3.22, -0.45)
-		chev.rotation = Vector3(PI, PI / 4.0, 0)
-		root.add_child(chev)
+		# Festival identity, not a debug marker: twin gold pennants on the
+		# lantern mast + gold spoiler trim mark the player's kart.
+		box(root, Vector3(1.5, 0.07, 0.84), Vector3(0, 1.39, -1.45),
+			mat(Color(1.0, 0.78, 0.28), 0.7, 0.35))
+		for fy in [3.66, 3.34]:
+			var pen := MeshInstance3D.new()
+			var pm := ArrayMesh.new()
+			var verts := PackedVector3Array([Vector3(0, 0.17, 0),
+				Vector3(0, -0.17, 0), Vector3(1.05, 0.02, 0)])
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = verts
+			pm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var pmat := mat(Color(1.0, 0.72, 0.25), 0.65)
+			pmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			pm.surface_set_material(0, pmat)
+			pen.mesh = pm
+			pen.position = Vector3(0.84, fy, -1.6)
+			pen.rotation.z = -0.1
+			root.add_child(pen)
+		cyl(root, 0.045, 1.15, Vector3(0.8, 3.55, -1.6), dark)
 	else:
 		tag = Label3D.new()
 		tag.text = captain.split(" ")[0]
@@ -848,7 +938,7 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	# Star/shield aura shell + boost flame cone + drift sparks: power states
 	# must read in a still frame, not only in HUD text.
 	var aura_mat := StandardMaterial3D.new()
-	aura_mat.albedo_color = Color(1.0, 0.8, 0.3, 0.16)
+	aura_mat.albedo_color = Color(1.0, 0.8, 0.3, 0.2)
 	aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	aura_mat.emission_enabled = true
 	aura_mat.emission = Color(1.0, 0.75, 0.25)
@@ -859,8 +949,27 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	aura.material_override = aura_mat
 	aura.visible = false
 	aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Orbiting gold stars: invincibility must read in a single still frame.
+	var star_ring := Node3D.new()
+	star_ring.position = Vector3(0, 1.15, 0)
+	star_ring.visible = false
+	root.add_child(star_ring)
+	for si in 6:
+		var sa := TAU * float(si) / 6.0
+		var gem := MeshInstance3D.new()
+		var gm := CylinderMesh.new()
+		gm.top_radius = 0.0
+		gm.bottom_radius = 0.3
+		gm.height = 0.62
+		gm.radial_segments = 4
+		gm.material = mat(Color(1.0, 0.82, 0.25), 1.5)
+		gem.mesh = gm
+		gem.position = Vector3(cos(sa) * 1.95, sin(sa * 2.0) * 0.35, sin(sa) * 1.95)
+		gem.rotation = Vector3(PI, sa, 0)
+		gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		star_ring.add_child(gem)
 	var cone_mat := StandardMaterial3D.new()
-	cone_mat.albedo_color = Color(0.4, 0.9, 1.0, 0.42)
+	cone_mat.albedo_color = Color(0.4, 0.9, 1.0, 0.55)
 	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	cone_mat.emission_enabled = true
 	cone_mat.emission = Color(0.35, 0.85, 1.0)
@@ -869,43 +978,80 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	var cone := MeshInstance3D.new()
 	var cone_mesh := CylinderMesh.new()
 	cone_mesh.top_radius = 0.1
-	cone_mesh.bottom_radius = 0.58
-	cone_mesh.height = 2.0
+	cone_mesh.bottom_radius = 0.78
+	cone_mesh.height = 3.1
 	cone_mesh.radial_segments = 12
 	cone_mesh.material = cone_mat
 	cone.mesh = cone_mesh
-	cone.position = Vector3(0, 0.55, -2.8)
+	cone.position = Vector3(0, 0.55, -3.3)
 	cone.rotation.x = -PI / 2.0
 	cone.visible = false
 	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(cone)
+	var core := MeshInstance3D.new()
+	var core_mesh := CylinderMesh.new()
+	core_mesh.top_radius = 0.05
+	core_mesh.bottom_radius = 0.4
+	core_mesh.height = 2.2
+	core_mesh.radial_segments = 10
+	var core_mat := StandardMaterial3D.new()
+	core_mat.albedo_color = Color(1.0, 0.92, 0.65, 0.85)
+	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.emission_enabled = true
+	core_mat.emission = Color(1.0, 0.8, 0.4)
+	core_mat.emission_energy_multiplier = 1.6
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mesh.material = core_mat
+	core.mesh = core_mesh
+	core.position = Vector3(0, 0.55, -2.85)
+	core.rotation.x = -PI / 2.0
+	core.visible = false
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(core)
 	var sparks := CPUParticles3D.new()
-	sparks.amount = 70
+	sparks.amount = 130
+	sparks.preprocess = 0.55
 	sparks.lifetime = 0.5
 	sparks.direction = Vector3(0, 0.35, -1)
 	sparks.spread = 30.0
 	sparks.initial_velocity_min = 4.0
 	sparks.initial_velocity_max = 9.0
 	sparks.gravity = Vector3(0, -7, 0)
-	sparks.scale_amount_min = 0.07
-	sparks.scale_amount_max = 0.24
+	sparks.scale_amount_min = 0.16
+	sparks.scale_amount_max = 0.42
 	sparks.color = Color(1.0, 0.72, 0.3, 0.95)
 	sparks.position = Vector3(0, 0.3, -1.3)
 	sparks.emitting = false
 	root.add_child(sparks)
 	var flame := CPUParticles3D.new()
-	flame.amount = 42
+	flame.amount = 80
+	flame.preprocess = 0.5
 	flame.lifetime = 0.45
 	flame.direction = Vector3(0, 0.25, -1)
 	flame.spread = 16.0
 	flame.initial_velocity_min = 7.0
 	flame.initial_velocity_max = 12.0
-	flame.scale_amount_min = 0.16
-	flame.scale_amount_max = 0.42
+	flame.scale_amount_min = 0.3
+	flame.scale_amount_max = 0.68
 	flame.color = Color(0.45, 0.9, 1.0, 0.9)
 	flame.position = Vector3(0, 0.55, -1.75)
 	flame.emitting = false
 	root.add_child(flame)
+	var streaks := Node3D.new()
+	streaks.visible = false
+	root.add_child(streaks)
+	var streak_rng := RandomNumberGenerator.new()
+	streak_rng.seed = 4242
+	for si2 in 18:
+		var side3 := -0.95 if si2 % 2 == 0 else 0.95
+		var streak := box(streaks, Vector3(0.11, 0.11, streak_rng.randf_range(0.9, 1.9)),
+			Vector3(side3 + streak_rng.randf_range(-0.25, 0.25),
+				streak_rng.randf_range(0.15, 0.65),
+				-1.5 - streak_rng.randf_range(0.0, 1.6)),
+			mat(Color(1.0, 0.72, 0.28) if si2 % 3 else Color(1.0, 0.9, 0.5), 1.6))
+		streak.rotation = Vector3(streak_rng.randf_range(-0.25, 0.1),
+			streak_rng.randf_range(-0.35, 0.35), 0)
+		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var spray := CPUParticles3D.new()
 	spray.amount = 30
 	spray.lifetime = 0.6
@@ -921,7 +1067,8 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	spray.emitting = false
 	root.add_child(spray)
 	return {"node": root, "wheels": wheels, "lantern": lantern, "flame": flame, "spray": spray,
-		"aura": aura, "cone": cone, "sparks": sparks, "tag": tag}
+		"aura": aura, "cone": cone, "core": core, "star_ring": star_ring,
+		"sparks": sparks, "streaks": streaks, "tag": tag}
 
 func reset_race() -> void:
 	for r in racers:
@@ -956,8 +1103,9 @@ func reset_race() -> void:
 		node.rotation.y = atan2(t.x, t.z)
 		racers.append({
 			"node": node, "wheels": built["wheels"], "flame": built["flame"],
-			"spray": built["spray"], "aura": built["aura"], "cone": built["cone"],
-			"sparks": built["sparks"], "tag": built["tag"],
+			"spray": built["spray"], "aura": built["aura"], "cone": built["cone"], "core": built["core"],
+			"star_ring": built["star_ring"],
+			"sparks": built["sparks"], "streaks": built["streaks"], "tag": built["tag"],
 			"name": CAPTAINS[i], "is_player": is_player,
 			"s": s0, "lat": lat0, "speed": 0.0, "heading": atan2(t.x, t.z),
 			"lap": 1, "checkpoint": 0, "item": -1, "boost_t": 0.0, "shield_t": 0.0,
@@ -1171,15 +1319,21 @@ func spin_wheels(r: Dictionary, dt: float) -> void:
 	var boosting := float(r["boost_t"]) > 0.0
 	(r["flame"] as CPUParticles3D).emitting = boosting
 	(r["cone"] as MeshInstance3D).visible = boosting
+	(r["core"] as MeshInstance3D).visible = boosting
+	var sring := r["star_ring"] as Node3D
+	sring.visible = float(r["star_t"]) > 0.0
+	if sring.visible:
+		sring.rotation.y += dt * 5.0
 	(r["sparks"] as CPUParticles3D).emitting = float(r["drift"]) > 0.05
+	(r["streaks"] as Node3D).visible = float(r["drift"]) > 0.05
 	var aura := r["aura"] as MeshInstance3D
 	if float(r["star_t"]) > 0.0:
 		aura.visible = true
-		(aura.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.8, 0.3, 0.16)
+		(aura.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.8, 0.3, 0.2)
 		(aura.material_override as StandardMaterial3D).emission = Color(1.0, 0.75, 0.25)
 	elif float(r["shield_t"]) > 0.0:
 		aura.visible = true
-		(aura.material_override as StandardMaterial3D).albedo_color = Color(0.45, 0.8, 1.0, 0.15)
+		(aura.material_override as StandardMaterial3D).albedo_color = Color(0.45, 0.8, 1.0, 0.28)
 		(aura.material_override as StandardMaterial3D).emission = Color(0.4, 0.75, 1.0)
 	else:
 		aura.visible = false
@@ -1480,44 +1634,63 @@ func make_label(text: String, size: int, pos: Vector2, color := Color.WHITE,
 	hud.add_child(l)
 	return l
 
+func hud_panel(pos: Vector2, size: Vector2, alpha := 0.82) -> ColorRect:
+	# Opaque-enough backing so bunting/flags behind the HUD never collide
+	# with the text; thin gold rim ties it to the festival palette.
+	var rim := ColorRect.new()
+	rim.color = Color(1.0, 0.72, 0.35, 0.85)
+	rim.position = pos - Vector2(2, 2)
+	rim.size = size + Vector2(4, 4)
+	hud.add_child(rim)
+	hud_panels.append(rim)
+	var bg := ColorRect.new()
+	bg.color = Color(0.02, 0.06, 0.12, alpha)
+	bg.position = pos
+	bg.size = size
+	hud.add_child(bg)
+	hud_panels.append(bg)
+	return bg
+
 func build_hud() -> void:
 	hud = CanvasLayer.new()
 	add_child(hud)
-	lbl_pos = make_label("8th / 12", 64, Vector2(28, 14), Color(1, 0.85, 0.45))
-	lbl_lap = make_label("LAP 1/3", 34, Vector2(30, 92))
-	lbl_time = make_label("0:00.00", 28, Vector2(30, 134), Color(0.85, 0.93, 1))
-	item_panel = ColorRect.new()
-	item_panel.color = Color(0.02, 0.07, 0.12, 0.78)
-	item_panel.position = Vector2(20, 626)
-	item_panel.size = Vector2(360, 60)
-	hud.add_child(item_panel)
-	item_swatch = ColorRect.new()
-	item_swatch.color = Color(0.25, 0.35, 0.45)
-	item_swatch.position = Vector2(34, 638)
-	item_swatch.size = Vector2(36, 36)
-	hud.add_child(item_swatch)
-	lbl_item = make_label("ITEM  —", 30, Vector2(84, 638), Color(0.6, 0.95, 1))
-	lbl_speed = make_label("0 km/h", 34, Vector2(1080, 640), Color(1, 0.9, 0.7))
-	lbl_title = make_label("TIDAL LANTERN GP", 68, Vector2(40, 548), Color(1, 0.82, 0.45))
+	hud_panel(Vector2(16, 12), Vector2(348, 164))
+	lbl_pos = make_label("8th / 12", 64, Vector2(32, 16), Color(1, 0.85, 0.45))
+	lbl_lap = make_label("LAP 1/3", 34, Vector2(34, 94))
+	lbl_time = make_label("0:00.00", 28, Vector2(34, 136), Color(0.85, 0.93, 1))
+	item_panel = hud_panel(Vector2(20, 614), Vector2(392, 84))
+	item_icon = ItemIcon.new()
+	item_icon.position = Vector2(32, 622)
+	item_icon.size = Vector2(68, 68)
+	hud.add_child(item_icon)
+	lbl_item = make_label("ITEM  —", 30, Vector2(112, 640), Color(0.6, 0.95, 1))
+	hud_panel(Vector2(1064, 624), Vector2(196, 74))
+	lbl_speed = make_label("0 km/h", 36, Vector2(1084, 640), Color(1, 0.9, 0.7))
+	# Cover key art: title block at the TOP over a dark scrim, so the text
+	# never collides with the hero kart in the lower frame.
+	cover_scrim = ColorRect.new()
+	cover_scrim.color = Color(0.02, 0.05, 0.12, 0.62)
+	cover_scrim.position = Vector2(0, 0)
+	cover_scrim.size = Vector2(1280, 196)
+	cover_scrim.visible = false
+	hud.add_child(cover_scrim)
+	lbl_title = make_label("TIDAL LANTERN GP", 72, Vector2(44, 30), Color(1, 0.82, 0.45))
 	lbl_subtitle = make_label(
 		"12 lantern karts · 4 canal tracks · 9 festival items · 3 laps · drift boost · slipstream",
-		25, Vector2(44, 636), Color(0.92, 0.95, 1))
+		27, Vector2(48, 122), Color(0.92, 0.95, 1))
 	lbl_title.visible = false
 	lbl_subtitle.visible = false
-	tower_bg = ColorRect.new()
-	tower_bg.color = Color(0.02, 0.05, 0.1, 0.62)
-	tower_bg.position = Vector2(994, 10)
-	tower_bg.size = Vector2(206, 372)
-	hud.add_child(tower_bg)
-	lbl_tower = make_label("", 18, Vector2(1002, 16), Color(0.92, 0.95, 1))
+	tower_bg = hud_panel(Vector2(1006, 10), Vector2(254, 372), 0.88)
+	lbl_tower = make_label("", 19, Vector2(1020, 18), Color(0.92, 0.95, 1))
 	lbl_center = make_label("", 96, Vector2(440, 250), Color(1, 0.85, 0.45),
 		HORIZONTAL_ALIGNMENT_CENTER)
 	lbl_center.size = Vector2(400, 130)
-	lbl_msg = make_label("", 32, Vector2(240, 560), Color(1, 0.92, 0.75),
+	hud_panel(Vector2(228, 548), Vector2(824, 58), 0.66)
+	lbl_msg = make_label("", 32, Vector2(240, 558), Color(1, 0.92, 0.75),
 		HORIZONTAL_ALIGNMENT_CENTER)
 	lbl_msg.size = Vector2(800, 48)
 	minimap = Minimap.new()
-	minimap.position = Vector2(28, 420)
+	minimap.position = Vector2(28, 412)
 	minimap.size = Vector2(190, 190)
 	hud.add_child(minimap)
 	build_menu()
@@ -1613,7 +1786,10 @@ func update_hud() -> void:
 	lbl_item.text = "ITEM  " + (ITEM_ICONS[item] if item >= 0 else "—") \
 		+ ("   GUARDED" if float(r["shield_t"]) > 0 else "") \
 		+ ("   INVINCIBLE!" if float(r["star_t"]) > 0 else "")
-	item_swatch.color = ITEM_COLORS[item] if item >= 0 else Color(0.25, 0.35, 0.45)
+	var icon := item_icon as ItemIcon
+	if icon.item != item:
+		icon.item = item
+		icon.queue_redraw()
 	lbl_speed.text = str(int(absf(float(r["speed"])) * 3.6)) + " km/h"
 	var lines: Array[String] = []
 	var order: Array[int] = []
@@ -1756,8 +1932,11 @@ func pose_shot(mode: String) -> void:
 				(lbl as Label).visible = false
 			tower_bg.visible = false
 			item_panel.visible = false
-			item_swatch.visible = false
+			item_icon.visible = false
 			minimap.visible = false
+			for panel in hud_panels:
+				panel.visible = false
+			cover_scrim.visible = true
 			for o in racers:
 				if o["tag"] != null:
 					(o["tag"] as Label3D).visible = false
@@ -1829,9 +2008,11 @@ func scatter_pack(frac: float, player_leads := false) -> void:
 	var ahead_slots := [21.0, 17.5, 14.0, 10.5, 7.0, 3.8]
 	var behind_slots := [-14.0, -18.0, -22.0, -26.0, -30.0]
 	if player_leads:
-		# Final lap: three backmarkers being lapped ahead, rest behind.
-		ahead_slots = [9.0, 14.5, 20.0]
-		behind_slots = [-15.0, -19.0, -23.0, -27.0, -31.0, -35.0, -39.0, -43.0]
+		# Final lap, player 1st: the whole pack is BEHIND, nearest rivals
+		# flanking at the frame edges so the lead reads in the still.
+		ahead_slots = []
+		behind_slots = [-2.8, -3.9, -11.0, -15.0, -19.0, -23.0, -27.0,
+			-31.0, -35.0, -39.0, -43.0]
 	for idx in rivals.size():
 		var o := racers[rivals[idx]]
 		var ahead: float
@@ -1843,8 +2024,10 @@ func scatter_pack(frac: float, player_leads := false) -> void:
 		o["lat"] = rng.randf_range(-4.0, 4.0)
 		if ahead < 0.0 and absf(float(o["lat"])) < 2.6:
 			o["lat"] = 3.6 if float(o["lat"]) >= 0.0 else -3.6
+		if player_leads and idx < 2:
+			o["lat"] = 5.6 if idx == 0 else -5.6
 		o["speed"] = rng.randf_range(24.0, 30.0)
-		o["lap"] = 2
+		o["lap"] = 3 if player_leads else 2
 		place_on_track(o, 0.016)
 	var r := player()
 	r["s"] = base
