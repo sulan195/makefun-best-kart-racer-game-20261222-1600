@@ -186,14 +186,59 @@ class ItemIcon:
 
 
 class PodiumView:
-	# Three-step podium drawn for the finish screen: 2nd / 1st / 3rd blocks
-	# with captain names above and rank numerals inside the blocks.
+	# Three-step podium for the finish screen: 2nd / 1st / 3rd blocks, each
+	# carrying that captain's kart in profile (kart colour, driver helmet,
+	# lit stern lantern) with the captain's name above the lantern.
 	extends Control
 	var names: Array[String] = ["", "", ""]
+	var kart_colors: Array[Color] = [Color(0.9, 0.9, 0.92), Color(0.95, 0.35, 0.18),
+		Color(0.2, 0.85, 0.75)]
 	var block_colors: Array[Color] = [Color(0.78, 0.82, 0.88), Color(1.0, 0.78, 0.28),
 		Color(0.85, 0.55, 0.32)]
-	var heights: Array[float] = [64.0, 102.0, 48.0]
+	var heights: Array[float] = [52.0, 84.0, 40.0]
 	var ranks: Array[String] = ["2", "1", "3"]
+	func _draw_kart(cx: float, ground: float, col: Color) -> void:
+		# Side profile facing right, wheels resting on the block top.
+		var dark := Color(0.08, 0.1, 0.16)
+		# Soft contact shadow so the kart sits on the block, not over it.
+		draw_set_transform(Vector2(cx, ground - 1.0), 0.0, Vector2(1.0, 0.12))
+		draw_circle(Vector2.ZERO, 52.0, Color(0, 0, 0, 0.18))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Stern lantern mast + lit paper lantern with a warm halo.
+		draw_line(Vector2(cx - 34.0, ground - 16.0), Vector2(cx - 40.0, ground - 48.0),
+			Color(0.32, 0.2, 0.12), 4.0)
+		draw_circle(Vector2(cx - 41.0, ground - 52.0), 15.0, Color(1.0, 0.72, 0.3, 0.28))
+		draw_circle(Vector2(cx - 41.0, ground - 52.0), 9.5, Color(1.0, 0.8, 0.42))
+		draw_circle(Vector2(cx - 41.0, ground - 52.0), 5.0, Color(1.0, 0.93, 0.66))
+		draw_arc(Vector2(cx - 41.0, ground - 52.0), 9.5, 0, TAU, 24,
+			Color(0.75, 0.42, 0.16), 2.0)
+		# Hull/body: low nose at the right, raised seat back at the left.
+		var body := PackedVector2Array([
+			Vector2(cx - 48.0, ground - 14.0), Vector2(cx - 44.0, ground - 26.0),
+			Vector2(cx - 18.0, ground - 28.0), Vector2(cx + 6.0, ground - 24.0),
+			Vector2(cx + 38.0, ground - 20.0), Vector2(cx + 54.0, ground - 13.0),
+			Vector2(cx + 50.0, ground - 8.0), Vector2(cx - 40.0, ground - 8.0)])
+		draw_colored_polygon(body, col.lightened(0.14))
+		draw_polyline(PackedVector2Array([body[1], body[2], body[3], body[4], body[5]]),
+			col.lightened(0.45), 3.0)
+		# Driver: torso leaning into the seat, helmet in kart colours.
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(cx - 20.0, ground - 24.0), Vector2(cx - 12.0, ground - 42.0),
+			Vector2(cx - 2.0, ground - 40.0), Vector2(cx - 4.0, ground - 24.0)]),
+			col.darkened(0.25))
+		draw_circle(Vector2(cx - 8.0, ground - 47.0), 9.0, col.lightened(0.15))
+		draw_arc(Vector2(cx - 8.0, ground - 47.0), 9.0, -0.4, 1.5, 16,
+			Color(0.96, 0.97, 1.0), 4.0)
+		# Steering wheel + arm reaching for it.
+		draw_line(Vector2(cx - 4.0, ground - 36.0), Vector2(cx + 12.0, ground - 28.0),
+			col.darkened(0.25), 5.0)
+		draw_arc(Vector2(cx + 14.0, ground - 28.0), 6.0, 0, TAU, 20, dark, 3.0)
+		# Wheels with pale hubs, drawn last so they overlap the hull skirt.
+		for wx in [-32.0, 34.0]:
+			var wc := Vector2(cx + wx, ground - 10.0)
+			draw_circle(wc, 11.0, dark)
+			draw_circle(wc, 5.0, Color(0.88, 0.9, 0.94))
+			draw_circle(wc, 2.2, col)
 	func _draw() -> void:
 		var font := get_theme_default_font()
 		var bw := size.x / 3.0 - 14.0
@@ -201,12 +246,17 @@ class PodiumView:
 			var x := 7.0 + float(i) * (size.x / 3.0)
 			var h := heights[i]
 			var top := size.y - h
+			# Block with a lit top face and a shaded right flank.
 			draw_rect(Rect2(x, top, bw, h), block_colors[i])
-			draw_rect(Rect2(x, top, bw, 6.0), block_colors[i].lightened(0.25))
-			draw_string(font, Vector2(x, top - 10.0), names[i],
+			draw_rect(Rect2(x + bw - 16.0, top, 16.0, h), block_colors[i].darkened(0.22))
+			draw_rect(Rect2(x, top, bw, 6.0), block_colors[i].lightened(0.3))
+			draw_rect(Rect2(x, top + h - 5.0, bw, 5.0), block_colors[i].darkened(0.18))
+			_draw_kart(x + bw * 0.5, top, kart_colors[i])
+			draw_string(font, Vector2(x, top - 70.0), names[i],
 				HORIZONTAL_ALIGNMENT_CENTER, bw, 21, Color(0.96, 0.97, 1.0))
-			draw_string(font, Vector2(x, top + h * 0.62), ranks[i],
-				HORIZONTAL_ALIGNMENT_CENTER, bw, 40, Color(0.1, 0.12, 0.2, 0.85))
+			var num_size := 38 if i == 1 else 28
+			draw_string(font, Vector2(x, top + h - 7.0), ranks[i],
+				HORIZONTAL_ALIGNMENT_CENTER, bw, num_size, Color(0.1, 0.12, 0.2, 0.85))
 
 class Minimap:
 	extends Control
@@ -1332,9 +1382,23 @@ func hit_racer(r: Dictionary, source: String) -> void:
 func show_msg(text: String) -> void:
 	lbl_msg.text = text
 	msg_t = 2.6
+	# Toast hugs its text: measure the string and centre a panel just wider
+	# than it, instead of a fixed half-screen bar for a two-word message.
+	var font := lbl_msg.get_theme_default_font()
+	var text_w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+	var w := clampf(text_w + 48.0, 200.0, 680.0)
+	var x := (1280.0 - w) * 0.5
+	var show := text != "" and not (finish_panel and finish_panel.visible)
 	if msg_panel:
-		msg_panel.visible = text != ""
-		msg_rim.visible = text != ""
+		msg_panel.position = Vector2(x, 594)
+		msg_panel.size = Vector2(w, 44)
+		msg_rim.position = Vector2(x - 1, 593)
+		msg_rim.size = Vector2(w + 2, 46)
+		msg_panel.visible = show
+		msg_rim.visible = show
+	lbl_msg.position = Vector2(x + 10, 602)
+	lbl_msg.size = Vector2(w - 20, 36)
+	lbl_msg.visible = show
 
 func ordinal(n: int) -> String:
 	match n:
@@ -1787,14 +1851,14 @@ func build_hud() -> void:
 	lbl_center = make_label("", 96, Vector2(440, 250), Color(1, 0.85, 0.45),
 		HORIZONTAL_ALIGNMENT_CENTER)
 	lbl_center.size = Vector2(400, 130)
-	hud_panel(Vector2(320, 594), Vector2(640, 44), 0.45)
+	hud_panel(Vector2(460, 594), Vector2(360, 44), 0.45)
 	msg_panel = hud_panels[hud_panels.size() - 1]
 	msg_rim = hud_panels[hud_panels.size() - 2]
 	msg_panel.visible = false
 	msg_rim.visible = false
-	lbl_msg = make_label("", 26, Vector2(330, 602), Color(1, 0.92, 0.75),
+	lbl_msg = make_label("", 26, Vector2(470, 602), Color(1, 0.92, 0.75),
 		HORIZONTAL_ALIGNMENT_CENTER)
-	lbl_msg.size = Vector2(620, 36)
+	lbl_msg.size = Vector2(340, 36)
 	minimap = Minimap.new()
 	minimap.position = Vector2(20, 476)
 	minimap.size = Vector2(150, 150)
@@ -1813,8 +1877,8 @@ func build_finish_panel() -> void:
 	finish_scrim.visible = false
 	hud.add_child(finish_scrim)
 	finish_panel = PanelContainer.new()
-	finish_panel.position = Vector2(320, 84)
-	finish_panel.size = Vector2(640, 428)
+	finish_panel.position = Vector2(320, 70)
+	finish_panel.size = Vector2(640, 452)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.03, 0.08, 0.15, 0.9)
 	style.border_color = Color(1.0, 0.72, 0.35, 0.9)
@@ -1838,7 +1902,7 @@ func build_finish_panel() -> void:
 	finish_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(finish_subtitle)
 	podium_view = PodiumView.new()
-	podium_view.custom_minimum_size = Vector2(596, 148)
+	podium_view.custom_minimum_size = Vector2(596, 172)
 	vbox.add_child(podium_view)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 36)
@@ -1856,6 +1920,22 @@ func build_finish_panel() -> void:
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(footer)
 
+func set_race_hud_visible(v: bool) -> void:
+	# The whole race HUD (position, lap/time, tower, minimap, item slot,
+	# speedometer, toast) goes away while the finish panel is up, so the
+	# results are never duplicated by the live HUD behind the modal.
+	for panel in hud_panels:
+		panel.visible = v
+	if not v or lbl_msg.text == "":
+		if msg_panel:
+			msg_panel.visible = false
+			msg_rim.visible = false
+	for lbl in [lbl_pos, lbl_lap, lbl_time, lbl_item, lbl_speed, lbl_tower, lbl_center]:
+		(lbl as Label).visible = v
+	lbl_msg.visible = v and lbl_msg.text != ""
+	item_icon.visible = v
+	minimap.visible = v
+
 func show_finish_panel() -> void:
 	update_ranks()
 	var order: Array[int] = []
@@ -1870,8 +1950,9 @@ func show_finish_panel() -> void:
 	finish_subtitle.text = track_name + " · total " + fmt_time(total) \
 		+ " · best lap " + fmt_time(best_lap) + " · " + str(player_coins) + " coins"
 	var pv := podium_view as PodiumView
-	# Display order 2nd, 1st, 3rd.
+	# Display order 2nd, 1st, 3rd, each kart in its captain's colour.
 	pv.names = [SHORT_NAMES[order[1]], SHORT_NAMES[order[0]], SHORT_NAMES[order[2]]]
+	pv.kart_colors = [KART_COLORS[order[1]], KART_COLORS[order[0]], KART_COLORS[order[2]]]
 	pv.queue_redraw()
 	var left: Array[String] = []
 	var right: Array[String] = []
@@ -1887,12 +1968,10 @@ func show_finish_panel() -> void:
 		(left if pos < 6 else right).append(line)
 	finish_results_l.text = "\n".join(left)
 	finish_results_r.text = "\n".join(right)
+	lbl_msg.text = ""
+	set_race_hud_visible(false)
 	finish_scrim.visible = true
 	finish_panel.visible = true
-	if msg_panel:
-		msg_panel.visible = false
-		msg_rim.visible = false
-	lbl_msg.text = ""
 
 func build_menu() -> void:
 	menu_panel = PanelContainer.new()
@@ -1950,6 +2029,7 @@ func start_race(idx: int) -> void:
 	menu_panel.visible = false
 	finish_panel.visible = false
 	finish_scrim.visible = false
+	set_race_hud_visible(true)
 	state = "countdown"
 	countdown_t = 3.6
 	countdown_beep = 4
@@ -2012,7 +2092,7 @@ func update_hud() -> void:
 	var ppos: Vector3 = (r["node"] as Node3D).position
 	for o in racers:
 		if o["tag"] != null:
-			(o["tag"] as Label3D).visible = shot_mode != "cover" and \
+			(o["tag"] as Label3D).visible = shot_mode != "cover" and state != "finished" and \
 				(o["node"] as Node3D).position.distance_to(ppos) < 40.0
 	var mm := minimap as Minimap
 	if mm.has_meta("bounds"):
@@ -2193,9 +2273,14 @@ func pose_shot(mode: String) -> void:
 			r["boost_t"] = 1.5
 			state = "finished"
 			update_ranks()
+			# Irregular gaps behind the winner, shaped like a real simtest
+			# classification: a photo-finish pair at the front, a mid-pack
+			# cluster separated by hundredths, then stragglers seconds back.
+			var gaps := [0.0, 0.83, 1.07, 2.61, 3.18, 5.42, 5.79, 7.96,
+				8.11, 10.37, 11.04, 14.68]
 			for o in racers:
 				o["finished"] = true
-				o["finish_time"] = race_time + float(int(o["pos_rank"]) - 1) * 1.35
+				o["finish_time"] = race_time + gaps[int(o["pos_rank"]) - 1]
 			spawn_firework(pos_at(16, -12) + Vector3(0, 28, 0))
 			spawn_firework(pos_at(30, 12) + Vector3(0, 34, 0))
 			show_finish_panel()
@@ -2310,6 +2395,7 @@ func _process(dt: float) -> void:
 		msg_t -= dt
 		if msg_t <= 0.0:
 			lbl_msg.text = ""
+			lbl_msg.visible = false
 			if msg_panel:
 				msg_panel.visible = false
 				msg_rim.visible = false
