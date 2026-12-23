@@ -65,6 +65,8 @@ var item_panel: ColorRect
 var item_icon: Control
 var hud_panels: Array[ColorRect] = []
 var cover_scrim: ColorRect
+var cover_logo: Control
+var cover_rule: ColorRect
 var msg_panel: ColorRect
 var msg_rim: ColorRect
 var finish_scrim: ColorRect
@@ -276,6 +278,39 @@ class Minimap:
 				draw_arc(p, 8.0, 0, TAU, 20, Color(1, 0.85, 0.4), 2.0)
 			else:
 				draw_circle(p, 3.0, Color(0.75, 0.9, 1.0))
+
+class LogoMark:
+	extends Control
+	# Hand-drawn festival lantern emblem: ribbed paper lantern over a wave,
+	# so the cover carries a logo, not just default-font type.
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.42
+		draw_circle(c + Vector2(0, -r * 0.12), r * 1.18, Color(0.05, 0.1, 0.2, 0.55))
+		draw_arc(c + Vector2(0, -r * 0.12), r * 1.18, 0, TAU, 48, Color(1, 0.72, 0.35), 3.0)
+		var body := PackedVector2Array()
+		for k in 25:
+			var a := TAU * float(k) / 24.0
+			body.append(c + Vector2(cos(a) * r * 0.78, -r * 0.12 + sin(a) * r * 0.92))
+		draw_colored_polygon(body, Color(1.0, 0.55, 0.2))
+		for fx in [-0.52, -0.26, 0.0, 0.26, 0.52]:
+			var pts := PackedVector2Array()
+			for k in 13:
+				var t := float(k) / 12.0
+				var y := lerpf(-0.92, 0.92, t)
+				var w := sqrt(maxf(0.0, 1.0 - y * y))
+				pts.append(c + Vector2(fx * r * 0.78 * (0.35 + 0.65 * w), -r * 0.12 + y * r * 0.92))
+			draw_polyline(pts, Color(0.72, 0.3, 0.1), 2.5)
+		draw_rect(Rect2(c + Vector2(-r * 0.34, -r * 1.22), Vector2(r * 0.68, r * 0.2)), Color(0.16, 0.11, 0.08))
+		draw_rect(Rect2(c + Vector2(-r * 0.34, r * 0.78), Vector2(r * 0.68, r * 0.2)), Color(0.16, 0.11, 0.08))
+		draw_line(c + Vector2(0, r * 0.98), c + Vector2(0, r * 1.3), Color(0.85, 0.22, 0.16), 3.0)
+		var wave := PackedVector2Array()
+		for k in 21:
+			var t := float(k) / 20.0
+			wave.append(Vector2(lerpf(4.0, size.x - 4.0, t),
+				size.y - 7.0 + sin(t * TAU * 2.0) * 3.5))
+		draw_polyline(wave, Color(0.35, 0.85, 0.9), 3.5)
+
 
 func tracks() -> Array:
 	return [
@@ -844,11 +879,11 @@ func build_world() -> void:
 		s += step
 		li += 1
 	# Moored boats and floating lanterns on the water.
-	for i in 26:
+	for i in 44:
 		var bs := town_rng.randf() * track_len
 		var side := 1.0 if town_rng.randf() > 0.5 else -1.0
-		var p := pos_at(bs, side * town_rng.randf_range(17.0, 40.0))
-		if nearest_track_dist(p) < 14.0:
+		var p := pos_at(bs, side * town_rng.randf_range(14.5, 36.0))
+		if nearest_track_dist(p) < 12.5:
 			continue
 		var boat := Node3D.new()
 		boat.position = Vector3(p.x, -1.25, p.z)
@@ -869,15 +904,76 @@ func build_world() -> void:
 	glow_disc.emission = Color(1.0, 0.5, 0.2)
 	glow_disc.emission_energy_multiplier = 0.7
 	glow_disc.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for i in 90:
+	for i in 170:
 		var fs := town_rng.randf() * track_len
 		var side := 1.0 if town_rng.randf() > 0.5 else -1.0
-		var p := pos_at(fs, side * town_rng.randf_range(11.0, 55.0))
-		if nearest_track_dist(p) < 10.5:
+		var p := pos_at(fs, side * town_rng.randf_range(10.5, 42.0))
+		if nearest_track_dist(p) < 10.2:
 			continue
 		sphere(world, town_rng.randf_range(0.3, 0.52), Vector3(p.x, -1.32, p.z),
 			lamp_mats[i % 4], 0.8)
 		cyl(world, town_rng.randf_range(0.9, 1.5), 0.05, Vector3(p.x, -1.52, p.z), glow_disc)
+
+	# Canal edge: low wooden railing with vermilion top rail both banks,
+	# striped mooring buoys and lantern reflection streaks on the water,
+	# so the sea side never reads as an empty flat quadrant.
+	var rail_mat := mat(Color(0.3, 0.19, 0.11))
+	var rail_top := mat(Color(0.72, 0.2, 0.13), 0.25)
+	var buoy_red := mat(Color(0.85, 0.22, 0.16), 0.3)
+	var buoy_white := mat(Color(0.94, 0.92, 0.86))
+	var refl_mat := StandardMaterial3D.new()
+	refl_mat.albedo_color = Color(1.0, 0.58, 0.24, 0.3)
+	refl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	refl_mat.emission_enabled = true
+	refl_mat.emission = Color(1.0, 0.52, 0.2)
+	refl_mat.emission_energy_multiplier = 0.65
+	refl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var rail_s := 0.0
+	while rail_s < track_len:
+		for rside in [-1.0, 1.0]:
+			var ra := pos_at(rail_s, rside * (ROAD_HALF + 2.35))
+			var rb := pos_at(rail_s + 6.0, rside * (ROAD_HALF + 2.35))
+			var mid := (ra + rb) * 0.5
+			var seg_len := Vector2(rb.x - ra.x, rb.z - ra.z).length()
+			var seg_yaw := atan2(rb.x - ra.x, rb.z - ra.z)
+			box(world, Vector3(0.16, 0.16, seg_len + 0.2), mid + Vector3(0, 0.78, 0), rail_top, seg_yaw)
+			box(world, Vector3(0.12, 0.12, seg_len + 0.2), mid + Vector3(0, 0.38, 0), rail_mat, seg_yaw)
+			cyl(world, 0.11, 1.5, ra + Vector3(0, 0.1, 0), rail_mat)
+			var rp := pos_at(rail_s + 3.0, rside * (ROAD_HALF + 4.6))
+			var streak_r := box(world, Vector3(0.55, 0.04, 3.4), Vector3(rp.x, -1.5, rp.z), refl_mat, seg_yaw)
+			streak_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rail_s += 6.0
+	var buoy_s := 9.0
+	var buoy_i := 0
+	while buoy_s < track_len:
+		var bside := 1.0 if buoy_i % 2 == 0 else -1.0
+		var bp2 := pos_at(buoy_s, bside * (ROAD_HALF + 6.5 + float(buoy_i % 3) * 2.2))
+		if nearest_track_dist(bp2) > 11.0:
+			sphere(world, 0.62, Vector3(bp2.x, -1.35, bp2.z), buoy_red, 0.85)
+			cyl(world, 0.64, 0.34, Vector3(bp2.x, -1.28, bp2.z), buoy_white)
+			cyl(world, 0.07, 1.1, Vector3(bp2.x, -0.55, bp2.z), rail_mat)
+			sphere(world, 0.3, Vector3(bp2.x, 0.15, bp2.z), lamp_mats[buoy_i % 4], 1.25)
+			cyl(world, 1.5, 0.05, Vector3(bp2.x, -1.52, bp2.z), glow_disc)
+		buoy_s += 24.0
+		buoy_i += 1
+	# Far shore skyline + two lighthouses: horizon never bare water.
+	for i in 46:
+		var ang := TAU * float(i) / 46.0 + town_rng.randf_range(-0.04, 0.04)
+		var rad := town_rng.randf_range(235.0, 285.0)
+		var sp2 := Vector3(cos(ang) * rad, -1.5, sin(ang) * rad)
+		var sh := town_rng.randf_range(8.0, 19.0)
+		box(world, Vector3(town_rng.randf_range(12.0, 22.0), sh, 12.0),
+			sp2 + Vector3(0, sh * 0.5, 0), mat(Color(0.17, 0.23, 0.38)), -ang)
+		for wy in range(3, int(sh), 5):
+			if town_rng.randf() < 0.75:
+				box(world, Vector3(1.4, 1.8, 0.3),
+					sp2 + Vector3(cos(ang) * -6.2, float(wy), sin(ang) * -6.2), win_lit, -ang)
+	for lh in [Vector3(-185, -1.5, 60), Vector3(175, -1.5, 130)]:
+		cyl(world, 3.4, 26.0, lh + Vector3(0, 13, 0), buoy_white)
+		cyl(world, 3.55, 4.5, lh + Vector3(0, 8, 0), buoy_red)
+		cyl(world, 3.55, 4.5, lh + Vector3(0, 18, 0), buoy_red)
+		sphere(world, 2.6, lh + Vector3(0, 28.5, 0), mat(Color(1.0, 0.8, 0.42), 1.3))
+		cyl(world, 3.2, 2.2, lh + Vector3(0, 31.5, 0), rail_top)
 	# Distant pagoda silhouette + moon.
 	var pag := Node3D.new()
 	pag.position = Vector3(-150, -1.5, -150)
@@ -1138,33 +1234,45 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	core.visible = false
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(core)
+	var puff_mesh := SphereMesh.new()
+	puff_mesh.radius = 0.5
+	puff_mesh.height = 1.0
+	puff_mesh.radial_segments = 8
+	puff_mesh.rings = 4
+	var puff_mat := StandardMaterial3D.new()
+	puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff_mat.vertex_color_use_as_albedo = true
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mesh.material = puff_mat
 	var sparks := CPUParticles3D.new()
-	sparks.amount = 90
-	sparks.preprocess = 0.55
-	sparks.lifetime = 0.5
-	sparks.direction = Vector3(0, 0.35, -1)
-	sparks.spread = 30.0
-	sparks.initial_velocity_min = 4.0
-	sparks.initial_velocity_max = 9.0
-	sparks.gravity = Vector3(0, -7, 0)
-	sparks.scale_amount_min = 0.11
-	sparks.scale_amount_max = 0.28
-	sparks.color = Color(1.0, 0.72, 0.3, 0.8)
+	sparks.mesh = puff_mesh
+	sparks.amount = 120
+	sparks.preprocess = 0.6
+	sparks.lifetime = 0.55
+	sparks.direction = Vector3(0, 0.45, -1)
+	sparks.spread = 38.0
+	sparks.initial_velocity_min = 5.0
+	sparks.initial_velocity_max = 11.0
+	sparks.gravity = Vector3(0, -6, 0)
+	sparks.scale_amount_min = 0.07
+	sparks.scale_amount_max = 0.17
+	sparks.color = Color(1.0, 0.68, 0.22, 0.95)
 	sparks.color_ramp = fade_ramp()
 	sparks.position = Vector3(0, 0.3, -1.3)
 	sparks.emitting = false
 	root.add_child(sparks)
 	var flame := CPUParticles3D.new()
-	flame.amount = 60
-	flame.preprocess = 0.5
-	flame.lifetime = 0.45
-	flame.direction = Vector3(0, 0.25, -1)
-	flame.spread = 16.0
-	flame.initial_velocity_min = 7.0
-	flame.initial_velocity_max = 12.0
-	flame.scale_amount_min = 0.2
-	flame.scale_amount_max = 0.46
-	flame.color = Color(0.45, 0.9, 1.0, 0.62)
+	flame.mesh = puff_mesh
+	flame.amount = 90
+	flame.preprocess = 0.55
+	flame.lifetime = 0.5
+	flame.direction = Vector3(0, 0.22, -1)
+	flame.spread = 20.0
+	flame.initial_velocity_min = 8.0
+	flame.initial_velocity_max = 15.0
+	flame.scale_amount_min = 0.13
+	flame.scale_amount_max = 0.32
+	flame.color = Color(0.4, 0.88, 1.0, 0.55)
 	flame.color_ramp = fade_ramp()
 	flame.position = Vector3(0, 0.55, -1.75)
 	flame.emitting = false
@@ -1172,28 +1280,25 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	var streaks := Node3D.new()
 	streaks.visible = false
 	root.add_child(streaks)
-	var streak_rng := RandomNumberGenerator.new()
-	streak_rng.seed = 4242
-	var streak_mats: Array[StandardMaterial3D] = []
-	for sc in [Color(1.0, 0.72, 0.28, 0.55), Color(1.0, 0.9, 0.5, 0.7)]:
-		var sm2 := StandardMaterial3D.new()
-		sm2.albedo_color = sc
-		sm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sm2.emission_enabled = true
-		sm2.emission = Color(sc.r, sc.g, sc.b)
-		sm2.emission_energy_multiplier = 0.9
-		sm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		streak_mats.append(sm2)
-	for si2 in 14:
-		var side3 := -0.95 if si2 % 2 == 0 else 0.95
-		var streak := box(streaks, Vector3(0.07, 0.07, streak_rng.randf_range(0.7, 1.4)),
-			Vector3(side3 + streak_rng.randf_range(-0.25, 0.25),
-				streak_rng.randf_range(0.15, 0.65),
-				-1.5 - streak_rng.randf_range(0.0, 1.6)),
-			streak_mats[0] if si2 % 3 else streak_mats[1])
-		streak.rotation = Vector3(streak_rng.randf_range(-0.25, 0.1),
-			streak_rng.randf_range(-0.35, 0.35), 0)
-		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Tire smoke: soft grey-blue puffs billowing off the rear wheels while
+	# drifting — reads as motion in a still, unlike rigid streak boxes.
+	var smoke := CPUParticles3D.new()
+	smoke.mesh = puff_mesh
+	smoke.amount = 42
+	smoke.preprocess = 0.7
+	smoke.lifetime = 0.85
+	smoke.direction = Vector3(0, 0.55, -1)
+	smoke.spread = 34.0
+	smoke.initial_velocity_min = 3.0
+	smoke.initial_velocity_max = 6.5
+	smoke.gravity = Vector3(0, 1.2, 0)
+	smoke.scale_amount_min = 0.28
+	smoke.scale_amount_max = 0.6
+	smoke.color = Color(0.72, 0.78, 0.9, 0.2)
+	smoke.color_ramp = fade_ramp()
+	smoke.position = Vector3(0, 0.35, -1.45)
+	smoke.emitting = false
+	root.add_child(smoke)
 	var spray := CPUParticles3D.new()
 	spray.amount = 30
 	spray.lifetime = 0.6
@@ -1211,7 +1316,7 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	root.add_child(spray)
 	return {"node": root, "wheels": wheels, "lantern": lantern, "flame": flame, "spray": spray,
 		"aura": aura, "cone": cone, "core": core, "star_ring": star_ring,
-		"sparks": sparks, "streaks": streaks, "tag": tag, "blob": blob}
+		"sparks": sparks, "smoke": smoke, "streaks": streaks, "tag": tag, "blob": blob}
 
 func reset_race() -> void:
 	for r in racers:
@@ -1248,7 +1353,7 @@ func reset_race() -> void:
 			"node": node, "wheels": built["wheels"], "flame": built["flame"],
 			"spray": built["spray"], "aura": built["aura"], "cone": built["cone"], "core": built["core"],
 			"star_ring": built["star_ring"], "blob": built["blob"],
-			"sparks": built["sparks"], "streaks": built["streaks"], "tag": built["tag"],
+			"sparks": built["sparks"], "smoke": built["smoke"], "streaks": built["streaks"], "tag": built["tag"],
 			"name": CAPTAINS[i], "is_player": is_player,
 			"s": s0, "lat": lat0, "speed": 0.0, "heading": atan2(t.x, t.z),
 			"lap": 1, "checkpoint": 0, "item": -1, "boost_t": 0.0, "shield_t": 0.0,
@@ -1484,14 +1589,15 @@ func spin_wheels(r: Dictionary, dt: float) -> void:
 		(w as MeshInstance3D).rotate_object_local(Vector3.RIGHT, float(r["speed"]) * dt / 0.46)
 	var boosting := float(r["boost_t"]) > 0.0
 	(r["flame"] as CPUParticles3D).emitting = boosting
-	(r["cone"] as MeshInstance3D).visible = boosting
-	(r["core"] as MeshInstance3D).visible = boosting
+	(r["cone"] as MeshInstance3D).visible = false
+	(r["core"] as MeshInstance3D).visible = false
 	var sring := r["star_ring"] as Node3D
 	sring.visible = float(r["star_t"]) > 0.0
 	if sring.visible:
 		sring.rotation.y += dt * 5.0
 	(r["sparks"] as CPUParticles3D).emitting = float(r["drift"]) > 0.05
-	(r["streaks"] as Node3D).visible = float(r["drift"]) > 0.05
+	(r["smoke"] as CPUParticles3D).emitting = float(r["drift"]) > 0.05
+	(r["streaks"] as Node3D).visible = false
 	var aura := r["aura"] as MeshInstance3D
 	if float(r["star_t"]) > 0.0:
 		aura.visible = true
@@ -1835,15 +1941,28 @@ func build_hud() -> void:
 	# Cover key art: title block at the TOP over a dark scrim, so the text
 	# never collides with the hero kart in the lower frame.
 	cover_scrim = ColorRect.new()
-	cover_scrim.color = Color(0.02, 0.05, 0.12, 0.62)
+	cover_scrim.color = Color(0.02, 0.05, 0.12, 0.48)
 	cover_scrim.position = Vector2(0, 0)
-	cover_scrim.size = Vector2(1280, 196)
+	cover_scrim.size = Vector2(1280, 186)
 	cover_scrim.visible = false
 	hud.add_child(cover_scrim)
-	lbl_title = make_label("TIDAL LANTERN GP", 72, Vector2(44, 30), Color(1, 0.82, 0.45))
+	cover_logo = LogoMark.new()
+	cover_logo.position = Vector2(34, 18)
+	cover_logo.size = Vector2(132, 132)
+	cover_logo.visible = false
+	hud.add_child(cover_logo)
+	lbl_title = make_label("TIDAL LANTERN GP", 76, Vector2(184, 26), Color(1, 0.82, 0.45))
+	lbl_title.add_theme_color_override("font_outline_color", Color(0.45, 0.14, 0.06))
+	lbl_title.add_theme_constant_override("outline_size", 10)
 	lbl_subtitle = make_label(
 		"12 lantern karts · 4 canal tracks · 9 festival items · 3 laps · drift boost · slipstream",
-		27, Vector2(48, 122), Color(0.92, 0.95, 1))
+		27, Vector2(188, 118), Color(0.92, 0.95, 1))
+	cover_rule = ColorRect.new()
+	cover_rule.color = Color(1.0, 0.72, 0.35, 0.85)
+	cover_rule.position = Vector2(188, 160)
+	cover_rule.size = Vector2(760, 4)
+	cover_rule.visible = false
+	hud.add_child(cover_rule)
 	lbl_title.visible = false
 	lbl_subtitle.visible = false
 	tower_bg = hud_panel(Vector2(1068, 10), Vector2(198, 354), 0.55)
@@ -2215,6 +2334,8 @@ func pose_shot(mode: String) -> void:
 			for panel in hud_panels:
 				panel.visible = false
 			cover_scrim.visible = true
+			cover_logo.visible = true
+			cover_rule.visible = true
 			for o in racers:
 				if o["tag"] != null:
 					(o["tag"] as Label3D).visible = false
