@@ -391,11 +391,11 @@ func blob_shadow(parent: Node, radius_x: float, radius_z: float, y := 0.06) -> N
 	# instead of floating over it, even where the sun shadow misses.
 	if blob_mat == null:
 		blob_mat = StandardMaterial3D.new()
-		blob_mat.albedo_color = Color(0.01, 0.02, 0.05, 0.34)
+		blob_mat.albedo_color = Color(0.01, 0.02, 0.05, 0.5)
 		blob_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		blob_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		blob_core_mat = StandardMaterial3D.new()
-		blob_core_mat.albedo_color = Color(0.01, 0.02, 0.05, 0.4)
+		blob_core_mat.albedo_color = Color(0.01, 0.02, 0.05, 0.62)
 		blob_core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		blob_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var holder := Node3D.new()
@@ -552,7 +552,7 @@ func make_road_material() -> StandardMaterial3D:
 	for y in 256:
 		for x in 256:
 			var u := float(x) / 256.0
-			var c := Color(0.16, 0.19, 0.26)
+			var c := Color(0.2, 0.23, 0.31)
 			if y % 32 == 0:
 				c = Color(0.1, 0.12, 0.18)  # dock-plank seams
 			elif (x + y * 3) % 61 == 0:
@@ -647,7 +647,7 @@ func build_world() -> void:
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	world.add_child(water)
 	skid_mat = StandardMaterial3D.new()
-	skid_mat.albedo_color = Color(0.03, 0.03, 0.05, 0.55)
+	skid_mat.albedo_color = Color(0.015, 0.015, 0.03, 0.85)
 	skid_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	skid_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	skid_marks.clear()
@@ -705,6 +705,13 @@ func build_world() -> void:
 		house.rotation.y = yaw
 		world.add_child(house)
 		blob_shadow(house, w * 0.62, d * 0.62, 0.12)
+		# Stone plinth + pier posts: houses sit on a foundation in the
+		# canal, never sunk straight into the water surface.
+		box(house, Vector3(w + 1.3, 1.7, d + 1.3), Vector3(0, 0.35, 0),
+			mat(Color(0.36, 0.33, 0.3)))
+		for px in [-w * 0.42, w * 0.42]:
+			for pz in [-d * 0.42, d * 0.42]:
+				cyl(house, 0.22, 2.4, Vector3(px, -0.5, pz), frame_mat)
 		var wall := mat(wall_cols[town_rng.randi() % wall_cols.size()])
 		box(house, Vector3(w, h, d), Vector3(0, h * 0.5, 0), wall)
 		box(house, Vector3(w + 0.3, 0.9, d + 0.3), Vector3(0, 0.45, 0), frame_mat)
@@ -878,25 +885,30 @@ func build_world() -> void:
 			banner.rotation.y = atan2(tangent_at(s).x, tangent_at(s).z)
 		s += step
 		li += 1
-	# Moored boats and floating lanterns on the water.
-	for i in 44:
+	# Moored festival boats: hull, sail, lantern string, reflection.
+	var sail_cols := [Color(0.94, 0.86, 0.68), Color(0.85, 0.35, 0.24),
+		Color(0.3, 0.65, 0.68), Color(0.95, 0.65, 0.3)]
+	var lamp_cols := [Color(1.0, 0.52, 0.2), Color(0.92, 0.34, 0.26),
+		Color(1.0, 0.7, 0.3), Color(0.3, 0.8, 0.75)]
+	for i in 40:
 		var bs := town_rng.randf() * track_len
 		var side := 1.0 if town_rng.randf() > 0.5 else -1.0
-		var p := pos_at(bs, side * town_rng.randf_range(14.5, 36.0))
-		if nearest_track_dist(p) < 12.5:
+		var bp3 := pos_at(bs, side * town_rng.randf_range(15.0, 36.0))
+		if nearest_track_dist(bp3) < 13.0:
 			continue
-		var boat := Node3D.new()
-		boat.position = Vector3(p.x, -1.25, p.z)
-		boat.rotation.y = town_rng.randf() * TAU
-		world.add_child(boat)
-		box(boat, Vector3(2.2, 0.8, 6.5), Vector3.ZERO, mat(Color(0.42, 0.28, 0.16)))
-		var bow := box(boat, Vector3(1.5, 0.7, 1.8), Vector3(0, 0.15, 3.9), mat(Color(0.42, 0.28, 0.16)))
-		bow.rotation.y = 0.0
-		box(boat, Vector3(1.7, 0.9, 2.2), Vector3(0, 0.8, -0.6), mat(Color(0.62, 0.48, 0.34)))
-		box(boat, Vector3(1.2, 0.55, 0.12), Vector3(0, 0.85, 0.55), win_lit)
-		box(boat, Vector3(2.0, 0.16, 2.6), Vector3(0, 1.35, -0.6), mat(Color(0.52, 0.2, 0.14)))
-		cyl(boat, 0.09, 4.2, Vector3(0, 2.4, 0.8), post_mat)
-		sphere(boat, 0.42, Vector3(0, 4.2, 0.8), lamp_mats[i % 4], 1.25)
+		build_boat(bp3, town_rng.randf() * TAU, town_rng.randf_range(0.95, 1.3),
+			sail_cols[i % sail_cols.size()], lamp_cols[i % lamp_cols.size()])
+	# Hero boats moored close to the causeway at staged-pose fractions, so
+	# a readable festival boat (hull + mast + sail + lanterns) is in frame
+	# during race/drift instead of a distant speck.
+	for spec in [[0.3, -1.0], [0.63, 1.0], [0.08, 1.0], [0.82, -1.0], [0.5, -1.0]]:
+		var hs := track_len * float(spec[0])
+		var hp := pos_at(hs, float(spec[1]) * 16.2)
+		if nearest_track_dist(hp) > 12.5:
+			var ht := tangent_at(hs)
+			build_boat(hp, atan2(ht.x, ht.z) + float(spec[1]) * 0.35, 1.5,
+				sail_cols[int(spec[0] * 10.0) % sail_cols.size()],
+				lamp_cols[int(spec[0] * 10.0) % lamp_cols.size()])
 	var glow_disc := StandardMaterial3D.new()
 	glow_disc.albedo_color = Color(1.0, 0.55, 0.22, 0.32)
 	glow_disc.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -922,11 +934,11 @@ func build_world() -> void:
 	var buoy_red := mat(Color(0.85, 0.22, 0.16), 0.3)
 	var buoy_white := mat(Color(0.94, 0.92, 0.86))
 	var refl_mat := StandardMaterial3D.new()
-	refl_mat.albedo_color = Color(1.0, 0.58, 0.24, 0.3)
+	refl_mat.albedo_color = Color(1.0, 0.58, 0.24, 0.52)
 	refl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	refl_mat.emission_enabled = true
 	refl_mat.emission = Color(1.0, 0.52, 0.2)
-	refl_mat.emission_energy_multiplier = 0.65
+	refl_mat.emission_energy_multiplier = 0.95
 	refl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var rail_s := 0.0
 	while rail_s < track_len:
@@ -940,7 +952,7 @@ func build_world() -> void:
 			box(world, Vector3(0.12, 0.12, seg_len + 0.2), mid + Vector3(0, 0.38, 0), rail_mat, seg_yaw)
 			cyl(world, 0.11, 1.5, ra + Vector3(0, 0.1, 0), rail_mat)
 			var rp := pos_at(rail_s + 3.0, rside * (ROAD_HALF + 4.6))
-			var streak_r := box(world, Vector3(0.55, 0.04, 3.4), Vector3(rp.x, -1.5, rp.z), refl_mat, seg_yaw)
+			var streak_r := box(world, Vector3(0.85, 0.04, 5.6), Vector3(rp.x, -1.5, rp.z), refl_mat, seg_yaw)
 			streak_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		rail_s += 6.0
 	var buoy_s := 9.0
@@ -949,55 +961,162 @@ func build_world() -> void:
 		var bside := 1.0 if buoy_i % 2 == 0 else -1.0
 		var bp2 := pos_at(buoy_s, bside * (ROAD_HALF + 6.5 + float(buoy_i % 3) * 2.2))
 		if nearest_track_dist(bp2) > 11.0:
-			sphere(world, 0.62, Vector3(bp2.x, -1.35, bp2.z), buoy_red, 0.85)
+			sphere(world, 0.8, Vector3(bp2.x, -1.3, bp2.z), buoy_red, 0.85)
 			cyl(world, 0.64, 0.34, Vector3(bp2.x, -1.28, bp2.z), buoy_white)
 			cyl(world, 0.07, 1.1, Vector3(bp2.x, -0.55, bp2.z), rail_mat)
-			sphere(world, 0.3, Vector3(bp2.x, 0.15, bp2.z), lamp_mats[buoy_i % 4], 1.25)
+			sphere(world, 0.4, Vector3(bp2.x, 0.22, bp2.z), lamp_mats[buoy_i % 4], 1.25)
 			cyl(world, 1.5, 0.05, Vector3(bp2.x, -1.52, bp2.z), glow_disc)
 		buoy_s += 24.0
 		buoy_i += 1
-	# Far shore skyline + two lighthouses: horizon never bare water.
+	# Far shore: every skyline block stands on its own island landmass
+	# with a rock rim, pitched cap and a dense grid of lit windows — no
+	# bare monoliths sticking out of open water.
+	var shore_mat := mat(Color(0.17, 0.26, 0.27))
+	var rock_mat := mat(Color(0.34, 0.32, 0.32))
+	var sky_cols := [Color(0.24, 0.32, 0.48), Color(0.3, 0.36, 0.5),
+		Color(0.36, 0.3, 0.42), Color(0.22, 0.38, 0.44)]
 	for i in 46:
 		var ang := TAU * float(i) / 46.0 + town_rng.randf_range(-0.04, 0.04)
 		var rad := town_rng.randf_range(235.0, 285.0)
 		var sp2 := Vector3(cos(ang) * rad, -1.5, sin(ang) * rad)
-		var sh := town_rng.randf_range(8.0, 19.0)
-		box(world, Vector3(town_rng.randf_range(12.0, 22.0), sh, 12.0),
-			sp2 + Vector3(0, sh * 0.5, 0), mat(Color(0.17, 0.23, 0.38)), -ang)
-		for wy in range(3, int(sh), 5):
-			if town_rng.randf() < 0.75:
-				box(world, Vector3(1.4, 1.8, 0.3),
-					sp2 + Vector3(cos(ang) * -6.2, float(wy), sin(ang) * -6.2), win_lit, -ang)
+		var sh := town_rng.randf_range(8.0, 18.0)
+		var bw := town_rng.randf_range(11.0, 18.0)
+		var radial := Vector3(cos(ang), 0, sin(ang))
+		var perp := Vector3(-sin(ang), 0, cos(ang))
+		var rim := cyl(world, bw * 1.02, 1.6, sp2 + Vector3(0, -0.1, 0), rock_mat)
+		rim.scale = Vector3(1.3, 1.0, 0.85)
+		rim.rotation.y = -ang
+		var isle := cyl(world, bw * 0.94, 3.0, sp2 + Vector3(0, 0.5, 0), shore_mat)
+		isle.scale = Vector3(1.3, 1.0, 0.85)
+		isle.rotation.y = -ang
+		box(world, Vector3(bw, sh, 10.0), sp2 + Vector3(0, sh * 0.5 + 1.6, 0),
+			mat(sky_cols[i % sky_cols.size()]), -ang)
+		box(world, Vector3(bw + 1.6, 0.8, 11.6), sp2 + Vector3(0, sh + 1.9, 0),
+			mat(roof_cols[i % roof_cols.size()]), -ang)
+		box(world, Vector3(bw * 0.55, 1.6, 6.0), sp2 + Vector3(0, sh + 2.9, 0),
+			mat(roof_cols[(i + 1) % roof_cols.size()]), -ang)
+		for wy in range(3, int(sh), 3):
+			for lx in [-0.34, -0.12, 0.12, 0.34]:
+				if town_rng.randf() < 0.38:
+					continue
+				var wp3: Vector3 = sp2 - radial * 5.15 + perp * (lx * bw) + Vector3(0, float(wy) + 1.6, 0)
+				box(world, Vector3(1.15, 1.5, 0.3), wp3,
+					win_lit if town_rng.randf() < 0.65 else win_lit2, -ang)
+		for px in [-0.4, 0.0, 0.4]:
+			cyl(world, 0.4, 3.4, sp2 - radial * 7.5 + perp * (px * bw) + Vector3(0, 0.4, 0), rock_mat)
+	# Lighthouses on rock islands with a keeper's house, dock and a warm
+	# reflection streak running toward the causeway.
 	for lh in [Vector3(-185, -1.5, 60), Vector3(175, -1.5, 130)]:
-		cyl(world, 3.4, 26.0, lh + Vector3(0, 13, 0), buoy_white)
-		cyl(world, 3.55, 4.5, lh + Vector3(0, 8, 0), buoy_red)
-		cyl(world, 3.55, 4.5, lh + Vector3(0, 18, 0), buoy_red)
-		sphere(world, 2.6, lh + Vector3(0, 28.5, 0), mat(Color(1.0, 0.8, 0.42), 1.3))
-		cyl(world, 3.2, 2.2, lh + Vector3(0, 31.5, 0), rail_top)
-	# Distant pagoda silhouette + moon.
+		var to_origin: Vector3 = (-lh).normalized()
+		to_origin.y = 0.0
+		var lh_yaw := atan2(to_origin.x, to_origin.z)
+		sphere(world, 10.0, lh + Vector3(0, -0.8, 0), rock_mat, 0.3)
+		sphere(world, 7.0, lh + to_origin * 6.0 + Vector3(0, -1.0, 0), rock_mat, 0.34)
+		sphere(world, 5.5, lh - to_origin * 6.5 + Vector3(0, -1.1, 0), shore_mat, 0.36)
+		var dock := box(world, Vector3(3.6, 0.6, 18.0),
+			lh + to_origin * 13.0 + Vector3(0, 0.7, 0), mat(Color(0.42, 0.29, 0.17)), lh_yaw)
+		dock.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for dk in 4:
+			cyl(world, 0.32, 3.2, lh + to_origin * (7.0 + float(dk) * 4.0) + Vector3(0, -0.6, 0), rail_mat)
+		var keeper := Node3D.new()
+		keeper.position = lh + Vector3(to_origin.z, 0, -to_origin.x) * 7.5 + Vector3(0, 1.4, 0)
+		keeper.rotation.y = lh_yaw
+		world.add_child(keeper)
+		box(keeper, Vector3(6.5, 4.2, 5.5), Vector3(0, 2.1, 0), mat(Color(0.66, 0.5, 0.36)))
+		box(keeper, Vector3(2.0, 1.8, 0.2), Vector3(0, 2.4, 2.85), win_lit)
+		for rs in [-1.0, 1.0]:
+			var kslab := box(keeper, Vector3(4.4, 0.3, 6.6), Vector3(rs * 1.8, 5.0, 0),
+				mat(Color(0.52, 0.2, 0.14)))
+			kslab.rotation.z = -rs * 0.44
+		cyl(world, 3.4, 26.0, lh + Vector3(0, 14.2, 0), buoy_white)
+		cyl(world, 3.55, 4.5, lh + Vector3(0, 9.2, 0), buoy_red)
+		cyl(world, 3.55, 4.5, lh + Vector3(0, 19.2, 0), buoy_red)
+		sphere(world, 2.6, lh + Vector3(0, 29.2, 0), mat(Color(1.0, 0.8, 0.42), 1.3))
+		cyl(world, 3.3, 1.0, lh + Vector3(0, 27.0, 0), rail_top)
+		sphere(world, 3.1, lh + Vector3(0, 31.6, 0), rail_top, 0.55)
+		var lh_streak := box(world, Vector3(2.4, 0.05, 30.0),
+			lh + to_origin * 22.0 + Vector3(0, -0.02, 0), refl_mat, lh_yaw)
+		lh_streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Distant pagoda on its island. (No moon disc: a plain white ball in
+	# the sky read as an artefact in panel r8.)
 	var pag := Node3D.new()
 	pag.position = Vector3(-150, -1.5, -150)
 	world.add_child(pag)
+	var pag_isle := cyl(pag, 25.0, 3.4, Vector3(0, 0.4, 0), shore_mat)
+	pag_isle.scale = Vector3(1.25, 1.0, 0.9)
 	for tier in 5:
 		var tw := 26.0 - float(tier) * 4.2
-		box(pag, Vector3(tw, 7, tw), Vector3(0, 3.5 + float(tier) * 8.0, 0), mat(Color(0.16, 0.2, 0.32)))
-		box(pag, Vector3(tw + 5, 1.2, tw + 5), Vector3(0, 7.4 + float(tier) * 8.0, 0), mat(Color(0.5, 0.18, 0.14)))
+		box(pag, Vector3(tw, 7, tw), Vector3(0, 5.2 + float(tier) * 8.0, 0), mat(Color(0.2, 0.25, 0.38)))
+		box(pag, Vector3(tw + 5, 1.2, tw + 5), Vector3(0, 9.1 + float(tier) * 8.0, 0), mat(Color(0.5, 0.18, 0.14)))
 	for tier in 5:
 		var tw2 := 26.0 - float(tier) * 4.2
 		for wx in [-0.3, 0.0, 0.3]:
-			box(pag, Vector3(1.6, 2.2, 0.2), Vector3(wx * tw2, 3.5 + float(tier) * 8.0, tw2 * 0.5 + 0.1), win_lit)
-	sphere(world, 7.0, Vector3(155, 108, -235), mat(Color(0.96, 0.92, 0.8), 0.85))
-	var halo_mat := StandardMaterial3D.new()
-	halo_mat.albedo_color = Color(0.9, 0.9, 0.8, 0.16)
-	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sphere(world, 11.5, Vector3(155, 108, -238), halo_mat)
+			box(pag, Vector3(1.6, 2.2, 0.2), Vector3(wx * tw2, 5.2 + float(tier) * 8.0, tw2 * 0.5 + 0.1), win_lit)
 	for i in 90:
 		var star_p := Vector3(town_rng.randf_range(-260, 260), town_rng.randf_range(55, 150),
 			town_rng.randf_range(-260, 260))
 		sphere(world, town_rng.randf_range(0.25, 0.6), star_p, mat(Color(0.9, 0.93, 1.0), 1.1))
 	build_pickups()
 
+func build_boat(p: Vector3, yaw: float, sc: float, sail_c: Color, lamp_c: Color) -> void:
+	# Festival boat: tapered hull with vermilion gunwale, cabin with lit
+	# windows, mast with two sails, lantern string to the bow, and a warm
+	# reflection streak on the water under the hull.
+	var boat := Node3D.new()
+	boat.position = Vector3(p.x, -1.25, p.z)
+	boat.rotation.y = yaw
+	boat.scale = Vector3.ONE * sc
+	world.add_child(boat)
+	var hull_mat := mat(Color(0.42, 0.28, 0.16))
+	var dark_mat := mat(Color(0.25, 0.16, 0.1))
+	box(boat, Vector3(2.3, 0.85, 6.2), Vector3(0, 0, 0), hull_mat)
+	box(boat, Vector3(2.55, 0.2, 6.45), Vector3(0, 0.48, 0), mat(Color(0.72, 0.2, 0.13), 0.2))
+	for sx in [-1.0, 1.0]:
+		var bow_side := box(boat, Vector3(0.3, 0.8, 2.6), Vector3(sx * 0.68, 0, 3.95), hull_mat)
+		bow_side.rotation.y = -sx * 0.44
+	box(boat, Vector3(0.5, 0.7, 1.4), Vector3(0, 0.1, 4.6), hull_mat)
+	box(boat, Vector3(1.7, 1.0, 2.3), Vector3(0, 0.95, -0.9), mat(Color(0.62, 0.48, 0.34)))
+	box(boat, Vector3(1.2, 0.55, 0.12), Vector3(0, 1.0, 0.28), mat(Color(1.0, 0.68, 0.32), 1.15))
+	for sx in [-0.87, 0.87]:
+		box(boat, Vector3(0.1, 0.5, 1.1), Vector3(sx, 1.0, -0.9), mat(Color(1.0, 0.82, 0.5), 1.0))
+	for rs in [-1.0, 1.0]:
+		var roof_slab := box(boat, Vector3(1.25, 0.14, 2.7), Vector3(rs * 0.52, 1.68, -0.9),
+			mat(Color(0.52, 0.2, 0.14)))
+		roof_slab.rotation.z = -rs * 0.42
+	cyl(boat, 0.09, 5.4, Vector3(0, 3.0, 0.9), dark_mat)
+	var sail_mat := mat(sail_c, 0.22)
+	for sail_verts in [[Vector3(0, 5.5, 0.95), Vector3(0, 1.6, 0.95), Vector3(0, 1.75, 3.6)],
+			[Vector3(0, 5.1, 0.82), Vector3(0, 1.8, 0.82), Vector3(0, 1.95, -2.0)]]:
+		var sail := MeshInstance3D.new()
+		var sm := ArrayMesh.new()
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array(sail_verts)
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(
+			[Vector3.RIGHT, Vector3.RIGHT, Vector3.RIGHT])
+		sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		sm.surface_set_material(0, sail_mat)
+		sail.mesh = sm
+		boat.add_child(sail)
+	var boom := cyl(boat, 0.05, 2.8, Vector3(0, 1.7, 2.25), dark_mat)
+	boom.rotation.x = PI / 2.0
+	sphere(boat, 0.4, Vector3(0, 5.85, 0.9), mat(lamp_c, 1.15), 1.25)
+	for k in 5:
+		var u := float(k + 1) / 6.0
+		var lp := Vector3(0, 5.6, 0.9).lerp(Vector3(0, 1.1, 4.7), u)
+		lp.y -= sin(u * PI) * 0.55
+		sphere(boat, 0.21, lp, mat(lamp_c, 1.1), 1.25)
+	box(boat, Vector3(0.8, 0.8, 0.8), Vector3(0.6, 0.85, -2.5), mat(Color(0.55, 0.4, 0.24)))
+	cyl(boat, 0.4, 0.95, Vector3(-0.65, 0.9, -2.5), mat(Color(0.42, 0.28, 0.16)))
+	var refl := StandardMaterial3D.new()
+	refl.albedo_color = Color(1.0, 0.58, 0.24, 0.34)
+	refl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	refl.emission_enabled = true
+	refl.emission = Color(1.0, 0.52, 0.2)
+	refl.emission_energy_multiplier = 0.8
+	refl.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var streak := box(boat, Vector3(1.7, 0.04, 8.2), Vector3(0, -0.27, 0.4), refl)
+	streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 func nearest_track_dist(p: Vector3) -> float:
 	var best := 1e9
 	for i in range(0, SAMPLES, 4):
@@ -1080,35 +1199,81 @@ func build_pickups() -> void:
 
 func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	var root := Node3D.new()
-	var blob := blob_shadow(root, 1.45, 2.15)
+	var blob := blob_shadow(root, 1.62, 2.32)
 	var body_mat := mat(color, 0.15, 0.4)
 	var dark := mat(Color(0.12, 0.12, 0.16), 0.0, 0.6)
-	# Hull like a little festival boat-kart: tapered nose, lantern mast astern.
+	# Hull like a little festival boat-kart: stepped tapered nose (three
+	# shrinking, sloping sections read as a bevelled prow, not a slab),
+	# angled side pods, wheel fenders, cockpit rim, spoiler on struts.
 	box(root, Vector3(1.7, 0.55, 2.9), Vector3(0, 0.55, 0), body_mat)
-	var nose := box(root, Vector3(1.25, 0.42, 1.1), Vector3(0, 0.5, 1.85), body_mat)
-	nose.rotation.x = -0.18
+	var nose1 := box(root, Vector3(1.48, 0.46, 0.95), Vector3(0, 0.52, 1.72), body_mat)
+	nose1.rotation.x = -0.12
+	var nose2 := box(root, Vector3(1.12, 0.36, 0.85), Vector3(0, 0.45, 2.32), body_mat)
+	nose2.rotation.x = -0.24
+	var nose3 := box(root, Vector3(0.74, 0.26, 0.6), Vector3(0, 0.38, 2.82),
+		mat(color.darkened(0.18), 0.15, 0.4))
+	nose3.rotation.x = -0.32
 	box(root, Vector3(1.85, 0.22, 3.1), Vector3(0, 0.28, 0), mat(Color(0.45, 0.3, 0.16)))
+	box(root, Vector3(0.34, 0.08, 2.3), Vector3(0, 0.86, 0.5), mat(Color(0.95, 0.9, 0.8), 0.25))
+	box(root, Vector3(1.95, 0.09, 0.44), Vector3(0, 0.2, 2.95), dark)
+	for sx in [-0.95, 0.95]:
+		box(root, Vector3(0.08, 0.36, 0.52), Vector3(sx, 0.34, 2.95), body_mat)
 	box(root, Vector3(1.3, 0.5, 1.15), Vector3(0, 0.95, -0.45), dark)
-	box(root, Vector3(1.45, 0.16, 0.8), Vector3(0, 1.28, -1.45), body_mat)  # spoiler
-	box(root, Vector3(0.5, 0.1, 2.6), Vector3(0, 0.86, 0.35), mat(Color(0.95, 0.9, 0.8), 0.25))
-	for sx2 in [-0.92, 0.92]:
-		box(root, Vector3(0.34, 0.42, 1.5), Vector3(sx2, 0.55, -0.5), mat(color.darkened(0.3), 0.1, 0.45))
-		box(root, Vector3(0.1, 0.5, 0.75), Vector3(sx2 * 0.82, 1.28, -1.45), dark)
-	for sx in [-0.62, 0.62]:
-		box(root, Vector3(0.14, 0.55, 0.14), Vector3(sx, 0.95, -1.45), dark)
-	# Driver: festival coat, head, paper hat.
+	box(root, Vector3(1.44, 0.14, 0.16), Vector3(0, 1.22, 0.16), mat(color.lightened(0.3), 0.2))
+	for sx in [-0.92, 0.92]:
+		var pod := box(root, Vector3(0.34, 0.44, 1.8), Vector3(sx, 0.58, -0.35),
+			mat(color.darkened(0.3), 0.1, 0.45))
+		pod.rotation.z = 0.26 if sx < 0.0 else -0.26
+		for fz in [1.15, -1.15]:
+			var fender := box(root, Vector3(0.46, 0.13, 1.2), Vector3(sx * 1.03, 1.0, fz), body_mat)
+			fender.rotation.z = 0.14 if sx < 0.0 else -0.14
+	var spoiler := box(root, Vector3(1.82, 0.12, 0.6), Vector3(0, 1.48, -1.64), body_mat)
+	spoiler.rotation.x = 0.2
+	for sx in [-0.88, 0.88]:
+		var plate := box(root, Vector3(0.09, 0.54, 0.68), Vector3(sx, 1.44, -1.64), dark)
+		plate.rotation.x = 0.2
+	for sx in [-0.55, 0.55]:
+		var strut := box(root, Vector3(0.13, 0.78, 0.13), Vector3(sx, 1.08, -1.5), dark)
+		strut.rotation.x = -0.4
+	box(root, Vector3(0.1, 0.44, 0.72), Vector3(0, 1.26, -1.46), mat(color.darkened(0.3)))
+	for sx in [-0.45, 0.45]:
+		var pipe := cyl(root, 0.11, 0.55, Vector3(sx, 0.48, -1.74),
+			mat(Color(0.55, 0.58, 0.62), 0.0, 0.35))
+		pipe.rotation.x = PI / 2.0
+	# Driver: festival coat, helmet with visor + stripe, arms reaching
+	# forward to a real steering-wheel ring.
 	cyl(root, 0.34, 0.75, Vector3(0, 1.25, -0.45), mat(color.darkened(0.25)))
 	sphere(root, 0.34, Vector3(0, 1.85, -0.45), mat(Color(0.96, 0.78, 0.62)))
-	var hat := cyl(root, 0.52, 0.16, Vector3(0, 2.12, -0.45), mat(Color(0.92, 0.8, 0.5)))
-	hat.scale = Vector3(1, 1, 1)
-	sphere(root, 0.2, Vector3(0, 2.32, -0.45), mat(Color(1.0, 0.55, 0.24), 1.1), 1.2)
+	sphere(root, 0.39, Vector3(0, 1.96, -0.47), mat(color, 0.2, 0.35), 0.82)
+	var stripe := box(root, Vector3(0.17, 0.1, 0.66), Vector3(0, 2.26, -0.47),
+		mat(Color(0.95, 0.9, 0.8), 0.3))
+	stripe.rotation.x = 0.12
+	box(root, Vector3(0.54, 0.18, 0.13), Vector3(0, 1.9, -0.13),
+		mat(Color(0.08, 0.28, 0.42), 0.55, 0.25))
+	sphere(root, 0.16, Vector3(0, 2.44, -0.47), mat(Color(1.0, 0.55, 0.24), 1.1), 1.2)
 	box(root, Vector3(0.62, 0.2, 0.62), Vector3(0, 1.58, -0.45),
-		mat(color.lightened(0.35), 0.3))  # festival scarf
-	# Steering wheel + headlights.
-	var wheel := cyl(root, 0.3, 0.08, Vector3(0, 1.25, 0.25), dark)
-	wheel.rotation.x = 1.1
-	for sx in [-0.55, 0.55]:
-		sphere(root, 0.17, Vector3(sx, 0.72, 2.28), mat(Color(1.0, 0.88, 0.55), 1.5))
+		mat(color.lightened(0.35), 0.3))
+	for sx in [-1.0, 1.0]:
+		var arm := cyl(root, 0.09, 0.85, Vector3(sx * 0.34, 1.3, -0.08),
+			mat(color.darkened(0.25)))
+		arm.rotation.x = 1.05
+		arm.rotation.z = sx * 0.32
+		sphere(root, 0.1, Vector3(sx * 0.23, 1.26, 0.26), mat(Color(0.96, 0.78, 0.62)))
+	var swheel := MeshInstance3D.new()
+	var swm := TorusMesh.new()
+	swm.inner_radius = 0.2
+	swm.outer_radius = 0.31
+	swm.rings = 20
+	swm.ring_segments = 8
+	swm.material = dark
+	swheel.mesh = swm
+	swheel.position = Vector3(0, 1.3, 0.3)
+	swheel.rotation.x = 1.05
+	root.add_child(swheel)
+	var column := cyl(root, 0.05, 0.55, Vector3(0, 1.1, 0.44), dark)
+	column.rotation.x = 0.7
+	for sx in [-0.44, 0.44]:
+		sphere(root, 0.14, Vector3(sx, 0.58, 2.66), mat(Color(1.0, 0.88, 0.55), 1.5))
 	# Lantern mast astern to one side: ribbed paper lantern (the team beacon),
 	# kept clear of the driver's silhouette and below blow-out.
 	cyl(root, 0.055, 2.0, Vector3(0.8, 1.75, -1.6), dark)
@@ -1118,20 +1283,42 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	cyl(root, 0.17, 0.11, Vector3(0.8, 2.44, -1.6), dark)
 	for ry in [2.72, 2.92, 3.12]:
 		cyl(root, 0.375, 0.035, Vector3(0.8, ry, -1.6), mat(color.darkened(0.45)))
-	# Wheels.
-	var wheels: Array[MeshInstance3D] = []
+	# Wheels on pivots: tire, cream spokes, rim ring on the outer face,
+	# proud hub cap — depth from every angle, and the spokes make the
+	# spin visible. Each wheel gets its own dark contact disc.
+	var wheels: Array[Node3D] = []
 	for wx in [-0.95, 0.95]:
 		for wz in [1.15, -1.15]:
-			var w := cyl(root, 0.46, 0.34, Vector3(wx, 0.46, wz), dark)
-			w.rotation.z = PI / 2.0
-			wheels.append(w)
-			var hub := cyl(root, 0.2, 0.38, Vector3(wx, 0.46, wz), mat(Color(0.9, 0.85, 0.7), 0.4))
+			var pivot := Node3D.new()
+			pivot.position = Vector3(wx, 0.48, wz)
+			root.add_child(pivot)
+			var tire := cyl(pivot, 0.48, 0.37, Vector3.ZERO, dark)
+			tire.rotation.z = PI / 2.0
+			for spoke_a in [0.0, PI / 3.0, 2.0 * PI / 3.0]:
+				var spoke := box(pivot, Vector3(0.4, 0.74, 0.11), Vector3.ZERO,
+					mat(Color(0.9, 0.85, 0.7), 0.35))
+				spoke.rotation.x = spoke_a
+			var rim := MeshInstance3D.new()
+			var rim_mesh := TorusMesh.new()
+			rim_mesh.inner_radius = 0.21
+			rim_mesh.outer_radius = 0.32
+			rim_mesh.rings = 20
+			rim_mesh.ring_segments = 8
+			rim_mesh.material = mat(Color(0.95, 0.78, 0.4), 0.45, 0.35)
+			rim.mesh = rim_mesh
+			rim.position = Vector3(signf(wx) * 0.19, 0, 0)
+			rim.rotation.z = PI / 2.0
+			pivot.add_child(rim)
+			var hub := cyl(pivot, 0.13, 0.48, Vector3.ZERO, mat(Color(0.95, 0.78, 0.4), 0.45, 0.35))
 			hub.rotation.z = PI / 2.0
+			wheels.append(pivot)
+			var wblob := blob_shadow(blob, 0.58, 0.66, 0.0)
+			wblob.position = Vector3(wx, -0.015, wz)
 	var tag: Label3D = null
 	if is_player:
 		# Festival identity, not a debug marker: twin gold pennants on the
 		# lantern mast + gold spoiler trim mark the player's kart.
-		box(root, Vector3(1.5, 0.07, 0.84), Vector3(0, 1.39, -1.45),
+		box(root, Vector3(1.86, 0.07, 0.64), Vector3(0, 1.56, -1.66),
 			mat(Color(1.0, 0.78, 0.28), 0.7, 0.35))
 		for fy in [3.66, 3.34]:
 			var pen := MeshInstance3D.new()
@@ -1234,6 +1421,52 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	core.visible = false
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(core)
+	# Directional streak VFX: elongated box particles aligned to their
+	# velocity (spark lines + cyan flame streaks), never round bokeh
+	# bubbles. Static speedline ribbons + an asphalt boost glow make the
+	# boost read in a single still frame.
+	var streak_mesh := BoxMesh.new()
+	streak_mesh.size = Vector3(0.07, 0.07, 1.5)
+	var streak_mat := StandardMaterial3D.new()
+	streak_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak_mat.vertex_color_use_as_albedo = true
+	streak_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	streak_mesh.material = streak_mat
+	var sparks := CPUParticles3D.new()
+	sparks.mesh = streak_mesh
+	sparks.amount = 70
+	sparks.preprocess = 0.6
+	sparks.lifetime = 0.45
+	sparks.direction = Vector3(0, 0.32, -1)
+	sparks.spread = 26.0
+	sparks.initial_velocity_min = 6.0
+	sparks.initial_velocity_max = 11.0
+	sparks.gravity = Vector3(0, -7, 0)
+	sparks.scale_amount_min = 0.35
+	sparks.scale_amount_max = 0.7
+	sparks.color = Color(1.0, 0.68, 0.22, 0.95)
+	sparks.color_ramp = fade_ramp()
+	sparks.local_coords = true
+	sparks.position = Vector3(0, 0.32, -1.45)
+	sparks.emitting = false
+	root.add_child(sparks)
+	var flame := CPUParticles3D.new()
+	flame.mesh = streak_mesh
+	flame.amount = 45
+	flame.preprocess = 0.55
+	flame.lifetime = 0.32
+	flame.direction = Vector3(0, 0.12, -1)
+	flame.spread = 13.0
+	flame.initial_velocity_min = 9.0
+	flame.initial_velocity_max = 14.0
+	flame.scale_amount_min = 0.55
+	flame.scale_amount_max = 0.95
+	flame.color = Color(0.4, 0.88, 1.0, 0.6)
+	flame.color_ramp = fade_ramp()
+	flame.local_coords = true
+	flame.position = Vector3(0, 0.5, -1.95)
+	flame.emitting = false
+	root.add_child(flame)
 	var puff_mesh := SphereMesh.new()
 	puff_mesh.radius = 0.5
 	puff_mesh.height = 1.0
@@ -1244,79 +1477,90 @@ func build_kart(color: Color, captain: String, is_player: bool) -> Dictionary:
 	puff_mat.vertex_color_use_as_albedo = true
 	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	puff_mesh.material = puff_mat
-	var sparks := CPUParticles3D.new()
-	sparks.mesh = puff_mesh
-	sparks.amount = 120
-	sparks.preprocess = 0.6
-	sparks.lifetime = 0.55
-	sparks.direction = Vector3(0, 0.45, -1)
-	sparks.spread = 38.0
-	sparks.initial_velocity_min = 5.0
-	sparks.initial_velocity_max = 11.0
-	sparks.gravity = Vector3(0, -6, 0)
-	sparks.scale_amount_min = 0.07
-	sparks.scale_amount_max = 0.17
-	sparks.color = Color(1.0, 0.68, 0.22, 0.95)
-	sparks.color_ramp = fade_ramp()
-	sparks.position = Vector3(0, 0.3, -1.3)
-	sparks.emitting = false
-	root.add_child(sparks)
-	var flame := CPUParticles3D.new()
-	flame.mesh = puff_mesh
-	flame.amount = 90
-	flame.preprocess = 0.55
-	flame.lifetime = 0.5
-	flame.direction = Vector3(0, 0.22, -1)
-	flame.spread = 20.0
-	flame.initial_velocity_min = 8.0
-	flame.initial_velocity_max = 15.0
-	flame.scale_amount_min = 0.13
-	flame.scale_amount_max = 0.32
-	flame.color = Color(0.4, 0.88, 1.0, 0.55)
-	flame.color_ramp = fade_ramp()
-	flame.position = Vector3(0, 0.55, -1.75)
-	flame.emitting = false
-	root.add_child(flame)
-	var streaks := Node3D.new()
-	streaks.visible = false
-	root.add_child(streaks)
-	# Tire smoke: soft grey-blue puffs billowing off the rear wheels while
-	# drifting — reads as motion in a still, unlike rigid streak boxes.
 	var smoke := CPUParticles3D.new()
 	smoke.mesh = puff_mesh
-	smoke.amount = 42
+	smoke.amount = 26
 	smoke.preprocess = 0.7
-	smoke.lifetime = 0.85
-	smoke.direction = Vector3(0, 0.55, -1)
-	smoke.spread = 34.0
-	smoke.initial_velocity_min = 3.0
-	smoke.initial_velocity_max = 6.5
-	smoke.gravity = Vector3(0, 1.2, 0)
-	smoke.scale_amount_min = 0.28
-	smoke.scale_amount_max = 0.6
-	smoke.color = Color(0.72, 0.78, 0.9, 0.2)
+	smoke.lifetime = 0.7
+	smoke.direction = Vector3(0, 0.5, -1)
+	smoke.spread = 30.0
+	smoke.initial_velocity_min = 2.5
+	smoke.initial_velocity_max = 5.0
+	smoke.gravity = Vector3(0, 1.0, 0)
+	smoke.scale_amount_min = 0.18
+	smoke.scale_amount_max = 0.34
+	smoke.color = Color(0.72, 0.78, 0.9, 0.13)
 	smoke.color_ramp = fade_ramp()
-	smoke.position = Vector3(0, 0.35, -1.45)
+	smoke.position = Vector3(0, 0.3, -1.45)
 	smoke.emitting = false
 	root.add_child(smoke)
 	var spray := CPUParticles3D.new()
-	spray.amount = 30
-	spray.lifetime = 0.6
+	spray.mesh = streak_mesh
+	spray.amount = 36
+	spray.lifetime = 0.5
 	spray.direction = Vector3(0, 1, -1)
-	spray.spread = 38.0
-	spray.initial_velocity_min = 3.0
-	spray.initial_velocity_max = 6.5
+	spray.spread = 30.0
+	spray.initial_velocity_min = 4.0
+	spray.initial_velocity_max = 8.0
 	spray.gravity = Vector3(0, -9, 0)
-	spray.scale_amount_min = 0.1
-	spray.scale_amount_max = 0.22
+	spray.scale_amount_min = 0.3
+	spray.scale_amount_max = 0.6
 	spray.color = Color(0.75, 0.92, 1.0, 0.6)
 	spray.color_ramp = fade_ramp()
+	spray.local_coords = true
 	spray.position = Vector3(0, 0.25, -1.6)
 	spray.emitting = false
 	root.add_child(spray)
+	var streaks := Node3D.new()
+	streaks.visible = false
+	root.add_child(streaks)
+	var ribbon_cyan := StandardMaterial3D.new()
+	ribbon_cyan.albedo_color = Color(0.45, 0.9, 1.0, 0.38)
+	ribbon_cyan.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ribbon_cyan.emission_enabled = true
+	ribbon_cyan.emission = Color(0.35, 0.85, 1.0)
+	ribbon_cyan.emission_energy_multiplier = 0.9
+	ribbon_cyan.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var ribbon_white := StandardMaterial3D.new()
+	ribbon_white.albedo_color = Color(0.95, 0.97, 1.0, 0.25)
+	ribbon_white.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ribbon_white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in 10:
+		var rside := -1.0 if i % 2 == 0 else 1.0
+		var rx := rside * (1.6 + 0.38 * float(i % 3))
+		var ry := 0.5 + 0.32 * float((i / 2) % 3)
+		var rz := -3.3 - 0.65 * float(i % 4)
+		var rlen := 1.8 + 0.4 * float(i % 3)
+		var ribbon := box(streaks, Vector3(0.035, 0.035, rlen), Vector3(rx, ry, rz),
+			ribbon_cyan if i % 3 != 0 else ribbon_white)
+		ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var boost_glow := Node3D.new()
+	boost_glow.visible = false
+	root.add_child(boost_glow)
+	var glow_cyan := StandardMaterial3D.new()
+	glow_cyan.albedo_color = Color(0.35, 0.85, 1.0, 0.22)
+	glow_cyan.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow_cyan.emission_enabled = true
+	glow_cyan.emission = Color(0.3, 0.8, 1.0)
+	glow_cyan.emission_energy_multiplier = 0.9
+	glow_cyan.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var glow_disc2 := cyl(boost_glow, 1.0, 0.04, Vector3(0, 0.07, -2.1), glow_cyan)
+	glow_disc2.scale = Vector3(1.35, 1.0, 2.2)
+	glow_disc2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glow_orange := StandardMaterial3D.new()
+	glow_orange.albedo_color = Color(1.0, 0.6, 0.22, 0.3)
+	glow_orange.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow_orange.emission_enabled = true
+	glow_orange.emission = Color(1.0, 0.55, 0.2)
+	glow_orange.emission_energy_multiplier = 0.9
+	glow_orange.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var glow_core := cyl(boost_glow, 1.0, 0.04, Vector3(0, 0.09, -2.4), glow_orange)
+	glow_core.scale = Vector3(0.95, 1.0, 1.8)
+	glow_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return {"node": root, "wheels": wheels, "lantern": lantern, "flame": flame, "spray": spray,
 		"aura": aura, "cone": cone, "core": core, "star_ring": star_ring,
-		"sparks": sparks, "smoke": smoke, "streaks": streaks, "tag": tag, "blob": blob}
+		"sparks": sparks, "smoke": smoke, "streaks": streaks, "tag": tag, "blob": blob,
+		"boost_glow": boost_glow}
 
 func reset_race() -> void:
 	for r in racers:
@@ -1354,6 +1598,7 @@ func reset_race() -> void:
 			"spray": built["spray"], "aura": built["aura"], "cone": built["cone"], "core": built["core"],
 			"star_ring": built["star_ring"], "blob": built["blob"],
 			"sparks": built["sparks"], "smoke": built["smoke"], "streaks": built["streaks"], "tag": built["tag"],
+			"boost_glow": built["boost_glow"],
 			"name": CAPTAINS[i], "is_player": is_player,
 			"s": s0, "lat": lat0, "speed": 0.0, "heading": atan2(t.x, t.z),
 			"lap": 1, "checkpoint": 0, "item": -1, "boost_t": 0.0, "shield_t": 0.0,
@@ -1586,8 +1831,8 @@ func spin_wheels(r: Dictionary, dt: float) -> void:
 	var shrink := clampf(1.0 - air * 0.09, 0.55, 1.0)
 	blob.scale = Vector3(shrink, 1.0, shrink)
 	for w in r["wheels"]:
-		(w as MeshInstance3D).rotate_object_local(Vector3.RIGHT, float(r["speed"]) * dt / 0.46)
-	var boosting := float(r["boost_t"]) > 0.0
+		(w as Node3D).rotate_object_local(Vector3.RIGHT, float(r["speed"]) * dt / 0.46)
+	var boosting := float(r["boost_t"]) > 0.0 and not bool(r["finished"])
 	(r["flame"] as CPUParticles3D).emitting = boosting
 	(r["cone"] as MeshInstance3D).visible = false
 	(r["core"] as MeshInstance3D).visible = false
@@ -1595,9 +1840,11 @@ func spin_wheels(r: Dictionary, dt: float) -> void:
 	sring.visible = float(r["star_t"]) > 0.0
 	if sring.visible:
 		sring.rotation.y += dt * 5.0
-	(r["sparks"] as CPUParticles3D).emitting = float(r["drift"]) > 0.05
-	(r["smoke"] as CPUParticles3D).emitting = float(r["drift"]) > 0.05
-	(r["streaks"] as Node3D).visible = false
+	var drifting_now := float(r["drift"]) > 0.05 and not bool(r["finished"])
+	(r["sparks"] as CPUParticles3D).emitting = drifting_now
+	(r["smoke"] as CPUParticles3D).emitting = drifting_now
+	(r["streaks"] as Node3D).visible = boosting or drifting_now
+	(r["boost_glow"] as Node3D).visible = boosting
 	var aura := r["aura"] as MeshInstance3D
 	if float(r["star_t"]) > 0.0:
 		aura.visible = true
@@ -1614,7 +1861,7 @@ func spin_wheels(r: Dictionary, dt: float) -> void:
 func spawn_skid(at: Vector3, yaw: float) -> void:
 	if skid_mat == null or world == null:
 		return
-	var mark := box(world, Vector3(0.34, 0.03, 2.3), at + Vector3(0, 0.04, 0), skid_mat, yaw)
+	var mark := box(world, Vector3(0.46, 0.03, 2.9), at + Vector3(0, 0.04, 0), skid_mat, yaw)
 	mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	skid_marks.append(mark)
 	if skid_marks.size() > 260:
@@ -1910,7 +2157,7 @@ func hud_panel(pos: Vector2, size: Vector2, alpha := 0.52) -> ColorRect:
 	# Translucent backing: just enough contrast for the text (plus its drop
 	# shadow) without walling off a third of the screen; hairline gold rim.
 	var rim := ColorRect.new()
-	rim.color = Color(1.0, 0.72, 0.35, 0.45)
+	rim.color = Color(1.0, 0.72, 0.35, 0.7)
 	rim.position = pos - Vector2(1, 1)
 	rim.size = size + Vector2(2, 2)
 	hud.add_child(rim)
@@ -1920,6 +2167,16 @@ func hud_panel(pos: Vector2, size: Vector2, alpha := 0.52) -> ColorRect:
 	bg.position = pos
 	bg.size = size
 	hud.add_child(bg)
+	var strip := ColorRect.new()
+	strip.color = Color(0.85, 0.3, 0.16, 0.9)
+	strip.position = Vector2.ZERO
+	strip.size = Vector2(size.x, 4)
+	bg.add_child(strip)
+	var strip2 := ColorRect.new()
+	strip2.color = Color(1.0, 0.72, 0.35, 0.9)
+	strip2.position = Vector2(0, 4)
+	strip2.size = Vector2(size.x, 2)
+	bg.add_child(strip2)
 	hud_panels.append(bg)
 	return bg
 
@@ -2010,6 +2267,12 @@ func build_finish_panel() -> void:
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 6)
 	finish_panel.add_child(vbox)
+	var lantern_row := Label.new()
+	lantern_row.text = "●   ●   ●   ●   ●   ●   ●"
+	lantern_row.add_theme_font_size_override("font_size", 20)
+	lantern_row.add_theme_color_override("font_color", Color(1.0, 0.62, 0.28))
+	lantern_row.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(lantern_row)
 	finish_title = Label.new()
 	finish_title.add_theme_font_size_override("font_size", 42)
 	finish_title.add_theme_color_override("font_color", Color(1, 0.82, 0.45))
@@ -2031,9 +2294,10 @@ func build_finish_panel() -> void:
 	for lbl in [finish_results_l, finish_results_r]:
 		lbl.add_theme_font_size_override("font_size", 19)
 		lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1))
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cols.add_child(lbl)
 	var footer := Label.new()
-	footer.text = "Esc for menu — pick another canal and race again"
+	footer.text = "[Enter] Race this canal again    ·    [Esc] Menu — pick another canal"
 	footer.add_theme_font_size_override("font_size", 17)
 	footer.add_theme_color_override("font_color", Color(0.7, 0.82, 0.92))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2344,6 +2608,30 @@ func pose_shot(mode: String) -> void:
 			spawn_firework(pos_at(24, -14) + Vector3(0, 30, 0))
 			spawn_firework(pos_at(40, 14) + Vector3(0, 36, 0))
 			spawn_firework(pos_at(8, 4) + Vector3(0, 33, 0))
+			# Hero staging: the player kart mid-drift in the foreground
+			# (slip angle, boost streaks, skid trail) with the grid pack
+			# and vermilion gate behind — action, not a traffic queue.
+			for o in racers:
+				if not o["is_player"]:
+					var onode := o["node"] as Node3D
+					var os := float(o["s"]) + 29.0
+					onode.position = pos_at(os, float(o["lat"]))
+					var ot := tangent_at(os)
+					onode.rotation.y = atan2(ot.x, ot.z)
+			r["boost_t"] = 2.0
+			r["drift"] = 1.2
+			r["drift_dir"] = 1.0
+			var hero := r["node"] as Node3D
+			hero.position = pos_at(-13.0, 0.5)
+			var ht2 := tangent_at(-13.0)
+			hero.rotation.y = atan2(ht2.x, ht2.z) + 0.42
+			hero.rotation.z = 0.1
+			for k in range(1, 15):
+				var ss2 := -13.0 - float(k) * 1.55
+				var tt2 := tangent_at(ss2)
+				for wx in [-0.95, 0.95]:
+					spawn_skid(pos_at(ss2, 0.5 + wx + float(k) * 0.08),
+						atan2(tt2.x, tt2.z) + 0.3)
 		"race":
 			race_time = 57.90
 			lap_start = SHOT_BEST_LAP
@@ -2370,12 +2658,12 @@ func pose_shot(mode: String) -> void:
 			var node := r["node"] as Node3D
 			node.rotation.y += 0.42
 			node.rotation.z = 0.1
-			for k in range(1, 11):
-				var ss := base - float(k) * 2.1
+			for k in range(1, 18):
+				var ss := base - float(k) * 1.55
 				var tt := tangent_at(ss)
 				var syaw := atan2(tt.x, tt.z) + 0.3
 				for wx in [-0.95, 0.95]:
-					spawn_skid(pos_at(ss, 0.8 + wx + float(k) * 0.16), syaw)
+					spawn_skid(pos_at(ss, 0.8 + wx + float(k) * 0.11), syaw)
 			show_msg("Drift boost!")
 		"finish":
 			# Just crossed the line 1st: laps 41.87 + 43.33 + 42.20 = 127.40,
@@ -2423,7 +2711,7 @@ func scatter_pack(frac: float, player_leads := false) -> void:
 		# Final lap, player 1st: the whole pack is BEHIND, nearest rivals
 		# flanking at the frame edges so the lead reads in the still.
 		ahead_slots = []
-		behind_slots = [-2.8, -3.9, -11.0, -15.0, -19.0, -23.0, -27.0,
+		behind_slots = [-9.5, -10.6, -13.0, -15.0, -19.0, -23.0, -27.0,
 			-31.0, -35.0, -39.0, -43.0]
 	for idx in rivals.size():
 		var o := racers[rivals[idx]]
@@ -2493,6 +2781,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			finish_panel.visible = false
 			finish_scrim.visible = false
 			lbl_center.text = ""
+		elif k == KEY_ENTER and state == "finished":
+			start_race(track_index)
 		elif (k == KEY_SPACE or k == KEY_E) and state == "race":
 			use_item(player())
 		elif k >= KEY_1 and k <= KEY_4 and state == "menu":
@@ -2578,9 +2868,9 @@ func update_camera(dt: float) -> void:
 	if shot_mode == "cover":
 		# Low over-the-shoulder hero shot: player kart large in the lower
 		# frame, grid pack and vermilion gate ahead under the fireworks.
-		cam.position = pos_at(-28.0, 6.6) + Vector3(0, 3.4, 0)
-		cam.look_at(pos_at(-10.0, -0.5) + Vector3(0, 1.8, 0), Vector3.UP)
-		cam.fov = 62.0
+		cam.position = pos_at(-24.5, 4.6) + Vector3(0, 4.0, 0)
+		cam.look_at(pos_at(-11.0, -0.5) + Vector3(0, 1.3, 0), Vector3.UP)
+		cam.fov = 60.0
 		return
 	var heading := float(r["heading"])
 	var back := Vector3(sin(heading), 0, cos(heading))
